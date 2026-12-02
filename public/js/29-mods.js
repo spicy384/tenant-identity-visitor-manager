@@ -189,10 +189,12 @@ function modReviewTable(mod, act) {
     h("tbody", {}, mod.review.needed.map((party) => {
       const signed = mod.review.signed.find((s) => s.party === party);
       const mine = modParties().includes(party);
+      // Once it has gone to the client an approval can't be taken back (send it back to draft instead).
+      const fixed = ["sent", "partial", "executed"].includes(modStage(mod));
       return h("tr", {},
         h("td", {}, h("strong", { text: MOD_PARTIES[party] }), party === "finance" ? h("div", { class: "muted small-text", text: "It changes the rent" }) : null),
         h("td", { class: "small-text" }, signed ? [h("span", { class: "badge ok", text: "Approved" }), ` ${modBy(signed.at, signed.by)}`] : h("span", { class: "badge warn", text: "Waiting" })),
-        h("td", { class: "nowrap" }, !mine ? null : signed
+        h("td", { class: "nowrap" }, !mine || (signed && fixed) ? null : signed
           ? h("button", { type: "button", class: "link-btn small-text", text: "Take back", title: `Take ${MOD_PARTIES[party]}'s approval back`, onclick: () => act({ unapprove: party }) })
           : h("button", { type: "button", class: "secondary small", text: "Approve", title: `Approve for ${MOD_PARTIES[party]}`, onclick: () => act({ approve: party }) })));
     }))));
