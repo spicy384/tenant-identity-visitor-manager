@@ -4,7 +4,7 @@
 //   #home  #companies  #company/3  #people  #person/7  #here  #visitors  #visitor/5  #visits
 //   #expected  #badges(/tenants|/visitors)  #badge/4  #clearance  #clearances  #alarms  #alarm/6
 //   #guard-reports  #guard-report/2  #floors(/3)  #offices  #rates
-//   #leases  #lease/2  #insurance  #charges  #invoices  #invoice/9  #balances  #payments  #finance-settings
+//   #leases  #lease/2  #mods  #mod/5  #insurance  #charges  #invoices  #invoice/9  #balances  #payments  #finance-settings
 //   #settings  #settings/fields  #account
 
 const VIEWS = {
@@ -25,6 +25,7 @@ const VIEWS = {
   roomtypes: showRoomTypes,
   rates: showRates,
   leases: showLeases,
+  mods: showMods,
   insurance: showInsurance,
   charges: showCharges,
   invoices: showInvoices,
@@ -66,6 +67,7 @@ const SECTIONS = [
     { view: "roomtypes", href: "#roomtypes", label: "Room types", show: canReadFacilities },
     { view: "rates", href: "#rates", label: "Rates", show: canReadFacilities },
     { view: "leases", href: "#leases", label: "Leases", show: canSeeLeases },
+    { view: "mods", href: "#mods", label: "MODs", show: canSeeLeases },
     { view: "insurance", href: "#insurance", label: "Insurance", show: canSeeLeases },
     { view: "charges", href: "#charges", label: "Charges", show: canSeeLeases }
   ] },
@@ -74,6 +76,7 @@ const SECTIONS = [
     { view: "balances", href: "#balances", label: "Balances", show: canReadFinance },
     { view: "payments", href: "#payments", label: "Payments", show: canReadFinance },
     { view: "leases", href: "#leases", label: "Leases", show: canSeeLeases },
+    { view: "mods", href: "#mods", label: "MODs", show: canSeeLeases },
     { view: "charges", href: "#charges", label: "Charges", show: canSeeLeases },
     { view: "finance-settings", href: "#finance-settings", label: "Billing settings", show: canEditFinance }
   ] },
@@ -281,6 +284,11 @@ function route() {
     openLease(Number(sub));
     return;
   }
+  if (name === "mod" && sub && canSeeLeases()) {
+    if (state.view !== "mods" && state.view !== "leases") { showView("mods"); showMods(); }
+    openMod(Number(sub), refreshCurrentView);
+    return;
+  }
   if (name === "invoice" && sub && canReadFinance()) {
     if (!["invoices", "balances", "payments", "home"].includes(state.view)) { showView("invoices"); showInvoices(); }
     openInvoice(Number(sub));
@@ -310,7 +318,7 @@ function route() {
   if (["alarms", "guard-reports"].includes(view) && !canReadAlarms()) view = "home";
   if (view === "clearances" && !seesSecurity()) view = "home";
   if (["floors", "offices", "roomtypes", "rates"].includes(view) && !canReadFacilities()) view = "home";
-  if (["leases", "insurance", "charges"].includes(view) && !canSeeLeases()) view = "home";
+  if (["leases", "mods", "insurance", "charges"].includes(view) && !canSeeLeases()) view = "home";
   if (["invoices", "balances", "payments"].includes(view) && !canReadFinance()) view = "home";
   if (view === "finance-settings" && !canEditFinance()) view = "home";
   showView(view, sub);

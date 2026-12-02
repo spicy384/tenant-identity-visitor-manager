@@ -70,6 +70,10 @@ const canReadFacilities = () => ["read", "edit"].includes(state.config?.access?.
 const canEditFacilities = () => state.config?.access?.facilities === "edit";
 /** Records the notice a tenant gives on a lease: those who change leases, and Contracts. */
 const canRecordNotice = () => Boolean(state.config?.access?.recordNotice);
+/** Writes MODs to leases and keeps their section templates: those who change leases, and Contracts. */
+const canDraftMods = () => Boolean(state.config?.access?.draftMods);
+/** The parties to a MOD's review this account answers for: operations, contracts, finance. */
+const modParties = () => state.config?.access?.modParties || [];
 /** Sees invoices, payments and balances (Settings > Roles). */
 const canReadFinance = () => ["read", "edit"].includes(state.config?.access?.finance);
 /** Makes and issues invoices, records payments, keeps the billing settings and QuickBooks (Finance). */

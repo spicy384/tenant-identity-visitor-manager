@@ -6,12 +6,14 @@
  * Everything follows the caller's sites.
  *
  * Every office assignment belongs to a lease (leases.js): one made here joins a current lease
- * of the company's when the caller says which (leaseId), and otherwise gets a lease of its
- * own; new dates for a lease's only office change the lease too, and for one office of
- * several move it to a lease of its own; one removed here leaves its lease.
+ * of the company's when the caller says which (leaseId), from its start date, and otherwise
+ * gets a lease of its own. New dates for a lease's only office change the lease too; for one
+ * office of several they are a change to the lease when they stay within its dates, and otherwise
+ * move the office to a lease of its own. One removed here leaves its lease, which notes it.
  */
 const express = require("express");
 const { STATUSES } = require("./facilities");
+const { dayWords, shiftDay } = require("./leases");
 
 function fail(status, message) {
   const error = new Error(message);
@@ -176,20 +178,26 @@ function createFacilityRoutes({ access, facilities, leases, directory, sites, au
   const shareWords = (a) => (a.sharePct < 100 ? ` (${a.sharePct}%)` : "");
 
   const leaseName = (lease) => `lease ${lease.reference || `#${lease.id}`}`;
+  const usd = (n) => (n === null || n === undefined ? "unknown" : n.toLocaleString("en-US", { style: "currency", currency: "USD" }));
+  /** A change to a lease, in the audit log: what changed, from when, and the monthly rent before and after. */
+  const auditChange = (req, lease, change) => auditFrom(req, "lease.change", lease.reference || `#${lease.id}`,
+    `${lease.companyName}, change ${change.number}: ${change.summary}${change.effectiveDate ? `, from ${change.effectiveDate}` : ""}; rent a month ${usd(change.monthlyBefore)} to ${usd(change.monthlyAfter)}${change.note ? `. Note: ${change.note}` : ""}`);
 
   /**
    * Gives an office (or a share of it) to a company: { companyId, startDate, endDate, sharePct,
    * notes }, which makes a lease of its own for it. With { leaseId } it joins that lease of the
-   * company's instead, for the lease's dates (the dates given are not used).
+   * company's instead, from startDate (today when none is given) to the lease's end, as a change to
+   * the lease with the notes as its note.
    */
   router.post("/api/offices/:id/assignments", editFacilities, (req, res) => {
     const body = req.body || {};
     const leaseId = positiveInt(body.leaseId);
     if (leaseId) {
-      const { lease, done } = leases.addOffices(leaseId, [{ officeId: idOf(req), sharePct: body.sharePct }], { ...scoped(req), by: staffName(req), companyId: body.companyId });
+      const { lease, done, change } = leases.addOffices(leaseId, [{ officeId: idOf(req), sharePct: body.sharePct }], { ...scoped(req), by: staffName(req), companyId: body.companyId, effectiveDate: body.startDate, note: body.notes });
       const { office, assignment } = done[0];
+      auditChange(req, lease, change);
       auditFrom(req, "office.assign", `${office.floorName}: ${office.name}`, `${assignment.companyName}${shareWords(assignment)} from ${assignment.startDate}${assignment.endDate ? ` to ${assignment.endDate}` : ""}; added to ${leaseName(lease)}`);
-      return res.json({ ok: true, office, assignment, lease: { id: lease.id, reference: lease.reference } });
+      return res.json({ ok: true, office, assignment, lease: { id: lease.id, reference: lease.reference }, change });
     }
     const { office, assignment } = facilities.assign(idOf(req), body, { ...scoped(req), by: staffName(req) });
     leases.adoptAssignments({ by: staffName(req) });
@@ -197,24 +205,56 @@ function createFacilityRoutes({ access, facilities, leases, directory, sites, au
     return res.json({ ok: true, office, assignment });
   });
 
+  /**
+   * Changes an assignment's dates, share or notes. In a lease of several rooms, new dates within
+   * the lease's are a change to it (a room that leaves early, or joins late); dates outside them
+   * move the room to a lease of its own, which the lease it leaves notes as a change too.
+   */
   router.put("/api/office-assignments/:id", editFacilities, (req, res) => {
+    const by = staffName(req);
     const held = leases.leaseOfAssignment(idOf(req));
-    // New dates for one office of a lease of several: it leaves that lease for one of its own.
     const before = facilities.getAssignment(idOf(req), scoped(req));
-    const changesDates = before && ((req.body?.startDate !== undefined && req.body.startDate !== before.startDate) || (req.body?.endDate !== undefined && (req.body.endDate || null) !== before.endDate));
-    const splitting = held?.leaseId && held.offices > 1 && changesDates;
+    const lease = held?.leaseId ? leases.get(held.leaseId) : null;
+    const start = req.body?.startDate !== undefined ? req.body.startDate : before?.startDate;
+    const end = req.body?.endDate !== undefined ? req.body.endDate || null : before?.endDate ?? null;
+    const changesDates = before && (start !== before.startDate || end !== before.endDate);
+    // One of several rooms in the lease (not counting those that have left it).
+    const several = lease && changesDates && lease.offices.length > 1 && lease.offices.some((o) => o.assignmentId === before.id);
+    const within = several && start >= lease.startDate && (lease.endDate ? Boolean(end) && end <= lease.endDate : true);
+    const splitting = several && !within;
     if (splitting) leases.mayLeave(held.leaseId);
-    const { office, assignment } = facilities.updateAssignment(idOf(req), req.body || {}, { ...scoped(req), by: staffName(req) });
-    if (splitting) leases.leave(assignment.id, { by: staffName(req) });
-    else if (held?.leaseId) leases.syncAfterAssignment(assignment.id, held.leaseId);
+    // The first day the lease's rent differs: the day after a new last day, else the new first day.
+    const rentDate = within ? (end !== before.endDate && end ? shiftDay(end, 1) : start !== before.startDate ? (start < before.startDate ? start : before.startDate) : null) : null;
+    const rentBefore = within && rentDate ? leases.monthlyAt(lease.id, rentDate) : lease?.currentMonthly ?? null;
+    const { office, assignment } = facilities.updateAssignment(idOf(req), req.body || {}, { ...scoped(req), by });
+    const dates = (a) => `${dayWords(a.startDate)} to ${a.endDate ? dayWords(a.endDate) : "the lease's end"}`;
+    if (splitting) {
+      leases.leave(assignment.id, { by });
+      const change = leases.noteChange(lease.id, { kind: "room_removed", summary: `${office.name} (${office.floorName}) left for a lease of its own, with dates outside this one's (${dayWords(assignment.startDate)} to ${assignment.endDate ? dayWords(assignment.endDate) : "no end date"})`, before: rentBefore, after: leases.get(lease.id)?.currentMonthly ?? null, by });
+      auditChange(req, lease, change);
+    } else if (within) {
+      const left = end !== before.endDate && end && start === before.startDate;
+      const change = leases.noteChange(lease.id, left
+        ? { kind: "room_removed", effectiveDate: rentDate, summary: `Removed ${office.name} (${office.floorName}); its last day is ${dayWords(end)}`, before: rentBefore, after: leases.monthlyAt(lease.id, rentDate), by }
+        : { kind: "room_dates", effectiveDate: rentDate, summary: `${office.name} (${office.floorName}) is in the lease ${dates(assignment)}; it was ${dates(before)}`, before: rentBefore, after: leases.monthlyAt(lease.id, rentDate), by });
+      auditChange(req, lease, change);
+    } else if (held?.leaseId) {
+      leases.syncAfterAssignment(assignment.id, held.leaseId);
+    }
     auditFrom(req, "office.assignment_update", `${office.floorName}: ${office.name}`, `${assignment.companyName}${shareWords(assignment)}: ${assignment.startDate} to ${assignment.endDate || "no end date"}`);
     res.json({ ok: true, office, assignment });
   });
 
+  /** Removes an assignment made by mistake. A lease that had other rooms goes on without it, and notes it as a change. */
   router.delete("/api/office-assignments/:id", editFacilities, (req, res) => {
     const held = leases.leaseOfAssignment(idOf(req));
+    const lease = held?.leaseId ? leases.get(held.leaseId) : null;
     const { office, assignment } = facilities.removeAssignment(idOf(req), scoped(req));
     if (held?.leaseId) leases.syncAfterAssignment(assignment.id, held.leaseId);
+    const still = lease ? leases.get(lease.id) : null;
+    if (still && lease.offices.length + lease.formerOffices.length > 1) {
+      auditChange(req, lease, leases.noteChange(lease.id, { kind: "room_removed", summary: `${office.name} (${office.floorName}) taken off the lease altogether: its assignment (${dayWords(assignment.startDate)} to ${assignment.endDate ? dayWords(assignment.endDate) : "no end date"}) was removed`, before: lease.currentMonthly, after: still.currentMonthly, by: staffName(req) }));
+    }
     auditFrom(req, "office.assignment_remove", `${office.floorName}: ${office.name}`, `${assignment.companyName}: ${assignment.startDate} to ${assignment.endDate || "no end date"}`);
     res.json({ ok: true, office });
   });
@@ -292,7 +332,7 @@ function createFacilityRoutes({ access, facilities, leases, directory, sites, au
   /**
    * Assigns several offices to a company for the same dates (all or none): { officeIds, startDate,
    * endDate, notes, shares: { officeId: percentage } }, which makes one lease for them. With
-   * { leaseId } they join that lease of the company's instead, for the lease's dates.
+   * { leaseId } they join that lease of the company's instead, from startDate to its end, as one change.
    */
   router.post("/api/companies/:id/offices", editFacilities, (req, res) => {
     const company = directory.getCompany(idOf(req), { sites: req.ctx.sites });
@@ -300,9 +340,10 @@ function createFacilityRoutes({ access, facilities, leases, directory, sites, au
     const leaseId = positiveInt(req.body?.leaseId);
     if (leaseId) {
       const ids = [...new Set((Array.isArray(req.body?.officeIds) ? req.body.officeIds : []).map(Number))];
-      const { lease, done: added } = leases.addOffices(leaseId, ids.map((officeId) => ({ officeId, sharePct: req.body?.shares?.[officeId] })), { ...scoped(req), by: staffName(req), companyId: company.id });
-      auditFrom(req, "office.assign", company.name, `${added.map((d) => `${d.office.floorName}: ${d.office.name}`).join(", ")} from ${lease.startDate}${lease.endDate ? ` to ${lease.endDate}` : ""}; added to ${leaseName(lease)}`);
-      return res.json({ ok: true, assigned: added.length, lease: { id: lease.id, reference: lease.reference } });
+      const { lease, done: added, change } = leases.addOffices(leaseId, ids.map((officeId) => ({ officeId, sharePct: req.body?.shares?.[officeId] })), { ...scoped(req), by: staffName(req), companyId: company.id, effectiveDate: req.body?.startDate, note: req.body?.notes });
+      auditChange(req, lease, change);
+      auditFrom(req, "office.assign", company.name, `${added.map((d) => `${d.office.floorName}: ${d.office.name}`).join(", ")} from ${change.effectiveDate}${lease.endDate ? ` to ${lease.endDate}` : ""}; added to ${leaseName(lease)}`);
+      return res.json({ ok: true, assigned: added.length, lease: { id: lease.id, reference: lease.reference }, change });
     }
     const done = facilities.assignMany(company.id, req.body?.officeIds, req.body || {}, { ...scoped(req), by: staffName(req) });
     leases.adoptAssignments({ by: staffName(req) });

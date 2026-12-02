@@ -1245,7 +1245,7 @@ function leaseChoice(onChange, { rooms = "the room" } = {}) {
   const say = () => {
     const l = chosen();
     hint.textContent = l
-      ? `${several ? "They join" : "It joins"} the lease for the lease's own dates (${leaseDates(l)}), and ${several ? "their" : "its"} rent becomes part of the lease's${l.rentMode === "fixed" ? " (this lease has a fixed monthly rent, which stays as it is)" : ""}. Invoices already made aren't changed.`
+      ? `${several ? "They join" : "It joins"} the lease from the From date below, to its end (the lease runs ${leaseDates(l)}). ${several ? "Their" : "Its"} rent is added from that day${l.rentMode === "fixed" ? " (this lease has a fixed monthly rent, which stays as it is)" : ""}, and it is kept under the lease's Changes.`
       : select.value === "new" ? `${several ? "They get" : "It gets"} a lease of ${several ? "their" : "its"} own, for the dates below.`
         : `${company} has ${leases.length === 1 ? "a lease" : `${leases.length} leases`} running now. Add ${rooms} to ${leases.length === 1 ? "it" : "one"}, or make a new lease?`;
   };
@@ -1269,18 +1269,18 @@ function leaseChoice(onChange, { rooms = "the room" } = {}) {
 
 async function assignOffice(office, { companyId = null } = {}) {
   const options = await facilityCompanyOptions();
-  // Added to a lease, the room has the lease's dates: the boxes show them, and can't be changed.
+  // Added to a lease, the room joins from the From date (not before the lease starts) and stays
+  // to the lease's end: that box shows it, and can't be changed.
   let boxes = null;
-  let own = null;
+  let ownEnd = null;
   const followLease = (lease) => {
     if (!boxes) return;
-    if (lease && !own) own = { startDate: boxes.startDate.value, endDate: boxes.endDate.value };
-    for (const key of ["startDate", "endDate"]) {
-      boxes[key].disabled = Boolean(lease);
-      boxes[key].value = lease ? lease[key] || "" : own ? own[key] : boxes[key].value;
-    }
-    if (!lease) own = null;
-    boxes.notes.closest("label").hidden = Boolean(lease);
+    if (lease && ownEnd === null) ownEnd = boxes.endDate.value;
+    boxes.endDate.disabled = Boolean(lease);
+    boxes.endDate.value = lease ? lease.endDate || "" : ownEnd ?? boxes.endDate.value;
+    boxes.startDate.min = lease ? lease.startDate : "";
+    if (lease && boxes.startDate.value < lease.startDate) boxes.startDate.value = lease.startDate;
+    if (!lease) ownEnd = null;
   };
   const choice = leaseChoice(followLease);
   let asking = 0;
@@ -1319,7 +1319,7 @@ async function assignOffice(office, { companyId = null } = {}) {
       return api(`/api/offices/${office.id}/assignments`, { method: "POST", body: { companyId: Number(v.companyId), startDate: v.startDate, endDate: v.endDate || null, sharePct: v.sharePct, notes: v.notes, ...(lease ? { leaseId: lease.id } : {}) } });
     }
   });
-  if (saved) toast(saved.lease ? `${office.name} added to ${saved.assignment.companyName}'s lease${saved.lease.reference ? ` ${saved.lease.reference}` : ""}.` : `${office.name} assigned to ${saved.assignment.companyName}.`);
+  if (saved) toast(saved.lease ? `${office.name} added to ${saved.assignment.companyName}'s lease${saved.lease.reference ? ` ${saved.lease.reference}` : ""}. ${leaseChangeText(saved.change)}` : `${office.name} assigned to ${saved.assignment.companyName}.`);
   return saved;
 }
 
@@ -1712,17 +1712,16 @@ async function assignOfficesToCompany(company, companyRates) {
   const from = h("input", { type: "date", value: todayISO(), required: true });
   const to = h("input", { type: "date" });
   const notes = h("input", { type: "text", placeholder: "Lease reference, terms…" });
-  // With a lease running: add them to it, or a new lease? Added to it, they have its dates, so
-  // the rooms offered are those free for all of them.
-  let own = null;
+  // With a lease running: add them to it, or a new lease? Added to it, they join from the From
+  // date to the lease's end, so the rooms offered are those free from then to its end.
+  let ownEnd = null;
   const choice = leaseChoice((lease) => {
-    if (lease && !own) own = { from: from.value, to: to.value };
-    from.disabled = Boolean(lease);
+    if (lease && ownEnd === null) ownEnd = to.value;
     to.disabled = Boolean(lease);
-    from.value = lease ? lease.startDate : own ? own.from : from.value;
-    to.value = lease ? lease.endDate || "" : own ? own.to : to.value;
-    if (!lease) own = null;
-    notes.closest("label").hidden = Boolean(lease);
+    to.value = lease ? lease.endDate || "" : ownEnd ?? to.value;
+    from.min = lease ? lease.startDate : "";
+    if (lease && from.value < lease.startDate) from.value = lease.startDate;
+    if (!lease) ownEnd = null;
     loadFree();
   }, { rooms: "these rooms" });
   const floorPick = h("select", { "aria-label": "Floor" });
@@ -1901,6 +1900,6 @@ async function assignOfficesToCompany(company, companyRates) {
       }
     ]
   });
-  if (done) toast(`${done.assigned} ${done.assigned === 1 ? "office" : "offices"} ${done.lease ? `added to ${company.name}'s lease${done.lease.reference ? ` ${done.lease.reference}` : ""}` : `assigned to ${company.name}`}.`);
+  if (done) toast(`${done.assigned} ${done.assigned === 1 ? "office" : "offices"} ${done.lease ? `added to ${company.name}'s lease${done.lease.reference ? ` ${done.lease.reference}` : ""}. ${leaseChangeText(done.change)}` : `assigned to ${company.name}.`}`);
   return done;
 }

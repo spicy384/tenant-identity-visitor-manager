@@ -22,6 +22,7 @@ const SUITES = [
   "roles.test.js",
   "security-mail.test.js",
   "notices.test.js",
+  "mods.test.js",
   "themes.test.js",
   "frontend.test.js"
 ];

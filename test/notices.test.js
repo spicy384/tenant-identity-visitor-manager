@@ -143,6 +143,8 @@ async function noticeTests() {
   check("lease: none without an end date", g.notice === null);
   check("lease: its own period, and none", leases.update(g.id, { endDate: addDays(today, 100), noticeDays: 30 }).notice.deadline === addDays(today, 70)
     && leases.update(g.id, { noticeDays: 0 }).notice === null && leases.update(g.id, { noticeDays: null }).notice.days === 60);
+  check("lease: a new notice period is kept among the lease's changes", leases.get(g.id).changes.map((c) => c.summary.split("; ").filter((s) => /^Notice period/.test(s)).join()).filter(Boolean).join(" | ")
+    === "Notice period: the usual, now 30 days | Notice period: 30 days, now none | Notice period: none, now the usual", JSON.stringify(leases.get(g.id).changes.map((c) => c.summary)));
   check("lease: the period must be whole days from 0 to 730", throwsStatus(() => leases.update(g.id, { noticeDays: -1 }), 400) && throwsStatus(() => leases.update(g.id, { noticeDays: 1.5 }), 400) && throwsStatus(() => leases.update(g.id, { noticeDays: 731 }), 400));
   leases.update(g.id, { endDate: null });
 

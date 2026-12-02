@@ -367,10 +367,10 @@ async function main() {
   check("lease rate: a bad one is refused", (await manager.put(`/api/leases/${stark1.id}`, { classRates: { 0: -1 } })).status === 400);
   check("lease rate: four decimal places, as a yearly rate over twelve needs", (await manager.put(`/api/leases/${stark1.id}`, { classRates: { 0: 3.20833 } })).data.lease.classRates[0].rate === 3.2083);
   const assignmentOf = async (officeId) => (await manager.get(`/api/offices/${officeId}`)).data.office.assignments[0].id;
-  r = await manager.put(`/api/office-assignments/${await assignmentOf(o402.id)}`, { startDate: "2021-02-01" });
-  check("leaving a lease: the office keeps its base rate and increase", r.status === 200, JSON.stringify(r.data));
+  r = await manager.put(`/api/office-assignments/${await assignmentOf(o402.id)}`, { startDate: "2020-11-01" });
+  check("leaving a lease: with dates outside it, the office keeps its base rate and increase", r.status === 200, JSON.stringify(r.data));
   const split = (await manager.get(`/api/leases?companyId=${stark.id}`)).data.leases.find((l) => l.id !== stark1.id);
-  check("leaving a lease: counted from the same day", split.classRates[0].rate === 3.2083 && split.escalationPct === 2.75 && split.commencementDate === "2020-12-01" && split.startDate === "2021-02-01" && split.increases === years, JSON.stringify(split));
+  check("leaving a lease: counted from the same day", split.classRates[0].rate === 3.2083 && split.escalationPct === 2.75 && split.commencementDate === "2020-12-01" && split.startDate === "2020-11-01" && split.increases === years, JSON.stringify(split));
   await manager.put(`/api/leases/${stark1.id}`, { classRates: {} });
   check("lease rate: empty goes back to the rates", (await manager.get(`/api/leases/${stark1.id}`)).data.lease.offices[0].rate === 9 && (await manager.get(`/api/leases/${stark1.id}`)).data.lease.offices[0].rateSource === "company");
   const o403 = await office("403", 100);
@@ -440,7 +440,7 @@ async function main() {
   check("room rents: a list that isn't one is refused", (await manager.put(`/api/leases/${perRoomLease.id}`, { officeRents: "3" })).status === 400);
   r = await manager.put(`/api/leases/${perRoomLease.id}`, { notes: "Nothing about rents" });
   check("room rents: stay when a change leaves them out", onLease(r.data.lease, o408).ownRate === 3);
-  r = await manager.put(`/api/office-assignments/${await assignmentOf(o408.id)}`, { startDate: "2021-03-01" });
+  r = await manager.put(`/api/office-assignments/${await assignmentOf(o408.id)}`, { startDate: "2020-10-01" });
   const leftRoom = (await manager.get(`/api/leases?companyId=${rooms.id}`)).data.leases.find((l) => l.id !== perRoomLease.id);
   check("room rents: an office leaving the lease keeps its own", r.status === 200 && onLease(leftRoom, o408).ownRate === 3 && leftRoom.commencementDate === "2020-12-01", JSON.stringify(leftRoom));
   r = await manager.put(`/api/leases/${perRoomLease.id}`, { officeRents: [{ officeId: o409.id, rate: 5 }] });
@@ -750,7 +750,8 @@ async function main() {
   const june = (await makeMonth("2022-06")).invoices[0];
   await finance.post("/api/invoices/" + june.id + "/issue", {});
   const s2Office = (await manager.get("/api/offices/" + s2.id)).data.office;
-  r = await manager.put("/api/office-assignments/" + s2Office.assignments.find((a) => a.companyId === splitCo.id).id, { endDate: "2022-06-30" });
+  // Dates outside the lease's (it starts in 2022): the office leaves it for a lease of its own.
+  r = await manager.put("/api/office-assignments/" + s2Office.assignments.find((a) => a.companyId === splitCo.id).id, { startDate: "2021-12-01", endDate: "2022-06-30" });
   const itsOwn = (await manager.get("/api/leases")).data.leases.find((l) => l.companyId === splitCo.id && l.id !== bothLease.id);
   check("split: the office that left has a lease of its own, told what was invoiced with it in", r.status === 200 && itsOwn && itsOwn.invoicedBefore.join() === "2022-06" && itsOwn.invoiced.length === 0, JSON.stringify(itsOwn));
   r = await makeMonth("2022-06");
@@ -787,43 +788,101 @@ async function main() {
   const afterOdd = await manager.raw("/api/lease-documents/" + harborDoc.ref);
   check("session: a cookie naming what every object has signs no one in, and leaves nothing behind", r.status === 401 && afterOdd.status === 200 && !afterOdd.headers.has("lastseenat"));
 
-  // --- a room joins a current lease of the company's, or gets a lease of its own -------------------------
+  // --- a room joins a current lease of the company's from a date, or gets a lease of its own ------------
   const vandelay = await mk("Vandelay");
-  const [j1, j2, j3, j4] = [await office("J1", 100), await office("J2", 200), await office("J3", 300), await office("J4", 400)];
-  const joined = (await manager.post("/api/leases", { companyId: vandelay.id, officeIds: [j1.id], startDate: "2026-06-01", reference: "V-1" })).data.lease;
+  const [j1, j2, j3, j4, j5] = [await office("J1", 100), await office("J2", 200), await office("J3", 300), await office("J4", 400), await office("J5", 500)];
+  const joined = (await manager.post("/api/leases", { companyId: vandelay.id, officeIds: [j1.id], startDate: "2025-01-01", reference: "V-1" })).data.lease;
   // Its leases that haven't ended.
   const leasesOf = async (company) => (await manager.get(`/api/leases?companyId=${company.id}`)).data.leases.filter((l) => l.status !== "ended");
   const joinedNow = async () => (await manager.get(`/api/leases/${joined.id}`)).data.lease;
+  const names = (list) => list.map((o) => o.name).join();
   check("join: the company's current leases can be asked for", (await manager.get(`/api/leases?companyId=${vandelay.id}&status=current`)).data.leases.map((l) => l.reference).join() === "V-1");
   check("join: front desk can't", (await desk.post(`/api/offices/${j2.id}/assignments`, { companyId: vandelay.id, leaseId: joined.id })).status === 403);
-  r = await manager.post(`/api/offices/${j2.id}/assignments`, { companyId: vandelay.id, leaseId: joined.id, startDate: "2026-11-01", endDate: "2026-12-31", sharePct: 50 });
-  check("join: a room added to a current lease takes the lease's dates, not those given", r.status === 200 && r.data.assignment.startDate === "2026-06-01" && r.data.assignment.endDate === null && r.data.assignment.sharePct === 50
+  r = await manager.post(`/api/offices/${j2.id}/assignments`, { companyId: vandelay.id, leaseId: joined.id, startDate: "2025-03-16", endDate: "2025-12-31", sharePct: 50, notes: "Mod 1, signed March 10" });
+  check("join: a room added to a current lease joins from the date given, to the lease's end", r.status === 200 && r.data.assignment.startDate === "2025-03-16" && r.data.assignment.endDate === null && r.data.assignment.sharePct === 50
     && r.data.lease.id === joined.id && r.data.lease.reference === "V-1", JSON.stringify(r.data).slice(0, 400));
+  check("changes: adding a room is one, with the rent before and after", r.data.change.number === 1 && r.data.change.kind === "room_added" && r.data.change.effectiveDate === "2025-03-16" && r.data.change.monthlyBefore === 200 && r.data.change.monthlyAfter === 400
+    && r.data.change.difference === 200 && r.data.change.note === "Mod 1, signed March 10" && r.data.change.summary === "Added J2 (Level 2), 50% of it" && r.data.change.by === "manny", JSON.stringify(r.data.change));
   r = await joinedNow();
-  check("join: it is one of the lease's offices, its rent part of the lease's, and no new lease is made", r.offices.map((o) => o.name).join() === "J1,J2" && r.currentMonthly === 400 && (await leasesOf(vandelay)).length === 1, JSON.stringify({ offices: r.offices.map((o) => o.name), monthly: r.currentMonthly }));
+  check("join: it is one of the lease's offices from then, and no new lease is made", names(r.offices) === "J1,J2" && r.currentMonthly === 400 && r.offices[1].joins === "2025-03-16" && r.offices[0].joins === null && r.changes.length === 1
+    && (await leasesOf(vandelay)).length === 1, JSON.stringify({ offices: names(r.offices), monthly: r.currentMonthly }));
+  check("rent: before it joined, the lease's rent is as it was", await rentOf(joined.id, "2025-02") === 200);
+  r = (await manager.get(`/api/leases/${joined.id}/rent?period=2025-03`)).data.rent;
+  check("rent: the month it joins, it is charged for its days", r.amount === 303.23 && r.monthly === 400 && /: J1, J2 \(50% share\) \(from Mar 16\) \(Harbor Point\), lease V-1$/.test(r.description), JSON.stringify(r));
+  check("rent: and in full from the next", await rentOf(joined.id, "2025-04") === 400);
   r = await manager.post(`/api/offices/${j2.id}/assignments`, { companyId: vandelay.id, leaseId: joined.id, sharePct: 50 });
   check("join: not twice", r.status === 409 && /is in Vandelay's lease V-1 already/.test(r.data.error), JSON.stringify(r.data));
   r = await manager.post(`/api/offices/${j3.id}/assignments`, { companyId: acme.id, leaseId: joined.id });
   check("join: not into another company's lease", r.status === 400 && /Vandelay's/.test(r.data.error));
-  const over = (await manager.post("/api/leases", { companyId: vandelay.id, rentMode: "fixed", monthlyRent: 100, startDate: "2025-01-01", endDate: "2025-12-31", reference: "V-0" })).data.lease;
+  const over = (await manager.post("/api/leases", { companyId: vandelay.id, rentMode: "fixed", monthlyRent: 100, startDate: "2024-01-01", endDate: "2024-12-31", reference: "V-0" })).data.lease;
   r = await manager.post(`/api/offices/${j3.id}/assignments`, { companyId: vandelay.id, leaseId: over.id });
-  check("join: not into one that has ended", r.status === 409 && /ended on 2025-12-31; make a new lease/.test(r.data.error), JSON.stringify(r.data));
+  check("join: not into one that has ended", r.status === 409 && /ended on 2024-12-31; make a new lease/.test(r.data.error), JSON.stringify(r.data));
   check("join: not into one that doesn't exist", (await manager.post(`/api/offices/${j3.id}/assignments`, { companyId: vandelay.id, leaseId: 999999 })).status === 404);
-  // Someone else had the room for part of the lease's term: it can't join from the lease's start.
-  await manager.post(`/api/offices/${j3.id}/assignments`, { companyId: acme.id, startDate: "2026-06-01", endDate: "2026-08-31" });
-  r = await manager.post(`/api/offices/${j3.id}/assignments`, { companyId: vandelay.id, leaseId: joined.id });
-  check("join: a room let to someone else during the lease can't, and the answer says to make a new lease", r.status === 409 && /overlaps Acme's assignment/.test(r.data.error) && /from 2026-06-01\); to give it to Vandelay from a later date, make a new lease/.test(r.data.error)
+  r = await manager.post(`/api/offices/${j3.id}/assignments`, { companyId: vandelay.id, leaseId: joined.id, startDate: "2024-12-01" });
+  check("join: not from before the lease starts", r.status === 400 && /The lease starts on Jan 1, 2025/.test(r.data.error), JSON.stringify(r.data));
+  // Someone else has the room for some of that time.
+  await manager.post(`/api/offices/${j3.id}/assignments`, { companyId: acme.id, startDate: "2025-06-01", endDate: "2025-08-31" });
+  r = await manager.post(`/api/offices/${j3.id}/assignments`, { companyId: vandelay.id, leaseId: joined.id, startDate: "2025-07-01" });
+  check("join: not while someone else has the room, and the answer says what to do", r.status === 409 && /overlaps Acme's assignment/.test(r.data.error) && /choose a date when the room is free, or make a new lease/.test(r.data.error)
     && (await joinedNow()).offices.length === 2, JSON.stringify(r.data));
-  r = await manager.post(`/api/offices/${j3.id}/assignments`, { companyId: vandelay.id, startDate: "2026-09-01" });
-  check("join: with no lease named, a room still gets a lease of its own", r.status === 200 && r.data.lease === undefined && (await leasesOf(vandelay)).length === 2 && (await joinedNow()).offices.length === 2);
-  // Several rooms from the company's page: all or none.
-  r = await manager.post(`/api/companies/${vandelay.id}/offices`, { officeIds: [j4.id, j2.id], leaseId: joined.id, startDate: "2026-12-01" });
-  check("join: several at once are all or none", r.status === 409 && (await joinedNow()).offices.length === 2 && (await manager.get(`/api/offices/${j4.id}`)).data.office.assignments.length === 0, JSON.stringify(r.data));
+  r = await manager.post(`/api/offices/${j3.id}/assignments`, { companyId: vandelay.id, leaseId: joined.id, startDate: "2025-09-01" });
+  check("join: from the day it is free", r.status === 200 && r.data.change.number === 2 && r.data.change.monthlyBefore === 400 && r.data.change.monthlyAfter === 1000, JSON.stringify(r.data.change));
+  r = await manager.post(`/api/offices/${j5.id}/assignments`, { companyId: vandelay.id, startDate: "2025-09-01" });
+  check("join: with no lease named, a room still gets a lease of its own", r.status === 200 && r.data.lease === undefined && (await leasesOf(vandelay)).length === 2 && (await joinedNow()).offices.length === 3);
+  // Several rooms from the company's page: all or none, and one change.
+  r = await manager.post(`/api/companies/${vandelay.id}/offices`, { officeIds: [j4.id, j2.id], leaseId: joined.id, startDate: "2025-10-01" });
+  check("join: several at once are all or none", r.status === 409 && (await joinedNow()).offices.length === 3 && (await joinedNow()).changes.length === 2 && (await manager.get(`/api/offices/${j4.id}`)).data.office.assignments.length === 0, JSON.stringify(r.data));
   check("join: only into this company's lease", (await manager.post(`/api/companies/${acme.id}/offices`, { officeIds: [j4.id], leaseId: joined.id })).status === 400);
-  r = await manager.post(`/api/companies/${vandelay.id}/offices`, { officeIds: [j4.id], leaseId: joined.id, startDate: "2026-12-01", shares: { [j4.id]: 100 } });
-  check("join: several added to the lease", r.status === 200 && r.data.assigned === 1 && r.data.lease.id === joined.id && (await joinedNow()).offices.map((o) => o.name).join() === "J1,J2,J4" && (await joinedNow()).currentMonthly === 1200
-    && (await leasesOf(vandelay)).length === 2, JSON.stringify(r.data));
-  check("join: the audit log says which lease a room was added to", (await admin.get("/api/audit?action=office.assign")).data.entries.filter((e) => /; added to lease V-1$/.test(e.detail)).length === 2);
+  r = await manager.post(`/api/companies/${vandelay.id}/offices`, { officeIds: [j4.id], leaseId: joined.id, startDate: "2025-10-01", notes: "Expansion", shares: { [j4.id]: 100 } });
+  check("join: several added to the lease", r.status === 200 && r.data.assigned === 1 && r.data.lease.id === joined.id && r.data.change.number === 3 && r.data.change.monthlyBefore === 1000 && r.data.change.monthlyAfter === 1800
+    && names((await joinedNow()).offices) === "J1,J2,J3,J4" && (await joinedNow()).currentMonthly === 1800 && (await leasesOf(vandelay)).length === 2, JSON.stringify(r.data));
+  r = (await admin.get("/api/audit?action=lease.change")).data.entries.filter((e) => e.target === "V-1");
+  check("changes: each in the audit log, with the date and the rent before and after", r.length === 3 && r.some((e) => e.detail === "Vandelay, change 3: Added J4 (Level 2), from 2025-10-01; rent a month $1,000.00 to $1,800.00. Note: Expansion"), JSON.stringify(r.map((e) => e.detail)));
+
+  // --- changes: a room removed, a room swapped, the terms edited ---------------------------------------------
+  const room = (path, body, c = manager) => c.post(`/api/leases/${joined.id}/rooms${path}`, body);
+  check("changes: only those who change facilities", (await room(`/${j3.id}/remove`, { lastDay: "2025-11-14" }, finance)).status === 403 && (await room("", { officeId: j5.id }, desk)).status === 403);
+  r = await room(`/${j3.id}/remove`, { lastDay: "2025-11-14", note: "Gave the corner office back" });
+  check("changes: a room removed after its last day", r.status === 200 && r.data.change.number === 4 && r.data.change.kind === "room_removed" && r.data.change.effectiveDate === "2025-11-15" && r.data.change.monthlyBefore === 1800 && r.data.change.monthlyAfter === 1200
+    && r.data.change.difference === -600 && r.data.change.summary === "Removed J3 (Level 2); its last day is Nov 14, 2025", JSON.stringify(r.data.change));
+  r = await joinedNow();
+  check("changes: it is kept as a room that has left, and the rent is the others'", names(r.offices) === "J1,J2,J4" && names(r.formerOffices) === "J3" && r.formerOffices[0].startDate === "2025-09-01" && r.formerOffices[0].endDate === "2025-11-14" && r.currentMonthly === 1200);
+  r = (await manager.get(`/api/leases/${joined.id}/rent?period=2025-11`)).data.rent;
+  check("rent: the month it leaves, it is charged for its days", r.amount === 1480 && r.monthly === 1200 && /J3 \(to Nov 14\)/.test(r.description), JSON.stringify(r));
+  check("rent: the months around it", await rentOf(joined.id, "2025-10") === 1800 && await rentOf(joined.id, "2025-12") === 1200);
+  check("changes: the room is free again from the next day", (await manager.get(`/api/offices?freeFrom=2025-11-15`)).data.offices.some((o) => o.id === j3.id) && !(await manager.get(`/api/offices?freeFrom=2025-11-14&freeTo=2025-11-14`)).data.offices.some((o) => o.id === j3.id));
+  r = await room(`/${j4.id}/remove`, { lastDay: "2025-09-15" });
+  check("changes: a last day before it joined is refused", r.status === 400 && /joins the lease on Oct 1, 2025/.test(r.data.error), JSON.stringify(r.data));
+  check("changes: a room that has left can't be removed again", (await room(`/${j3.id}/remove`, { lastDay: "2025-12-01" })).status === 404);
+  const itsOwnLease = (await leasesOf(vandelay)).find((l) => l.id !== joined.id);
+  r = await manager.post(`/api/leases/${itsOwnLease.id}/rooms/${j5.id}/remove`, { lastDay: "2026-01-31" });
+  check("changes: a lease's last room isn't removed: the lease is ended instead", r.status === 409 && /last room in this lease/.test(r.data.error), JSON.stringify(r.data));
+  // The tenant swaps one room for another.
+  check("changes: not into a room the lease has already", (await room(`/${j2.id}/move`, { toOfficeId: j4.id, effectiveDate: "2026-02-01" })).status === 409);
+  r = await room(`/${j1.id}/move`, { toOfficeId: j3.id, effectiveDate: "2026-02-01", note: "Swapped back" });
+  check("changes: a move from one room to another is one change", r.status === 200 && r.data.change.number === 5 && r.data.change.kind === "room_moved" && r.data.change.effectiveDate === "2026-02-01" && r.data.change.summary === "Moved from J1 (Level 2) to J3 (Level 2)"
+    && r.data.change.monthlyBefore === 1200 && r.data.change.monthlyAfter === 1600 && r.data.change.difference === 400, JSON.stringify(r.data.change));
+  r = await joinedNow();
+  check("changes: the old room ends the day before, the new one joins that day", names(r.offices) === "J2,J4,J3" && r.offices[2].joins === "2026-02-01" && names(r.formerOffices) === "J1,J3" && r.formerOffices[0].endDate === "2026-01-31" && r.currentMonthly === 1600, JSON.stringify({ in: names(r.offices), out: r.formerOffices }));
+  check("rent: each side of the move", await rentOf(joined.id, "2026-01") === 1200 && await rentOf(joined.id, "2026-02") === 1600);
+  // Its terms edited.
+  r = await manager.put(`/api/leases/${joined.id}`, { escalationPct: 3, endDate: "2030-12-31" });
+  const edited = r.data.lease.changes.at(-1);
+  check("changes: an edit to its terms is one, of the whole lease", r.status === 200 && r.data.lease.changes.length === 6 && edited.kind === "edited" && edited.effectiveDate === null && edited.monthlyBefore === 1600 && edited.monthlyAfter > 1600
+    && edited.summary === "Term: Jan 1, 2025 to no end date, now Jan 1, 2025 to Dec 31, 2030; Yearly increase: 0%, now 3%", JSON.stringify(edited));
+  check("changes: the rooms keep the dates their changes gave them", r.data.lease.offices.find((o) => o.name === "J2").joins === "2025-03-16" && r.data.lease.offices.find((o) => o.name === "J3").joins === "2026-02-01" && r.data.lease.formerOffices[0].endDate === "2026-01-31"
+    && r.data.lease.offices.every((o) => o.endDate === "2030-12-31" && o.leaves === null));
+  r = await manager.put(`/api/leases/${joined.id}`, { notes: "Only a note", reference: "V-1" });
+  check("changes: a change to its notes isn't one", r.status === 200 && r.data.lease.changes.length === 6);
+  check("join: the audit log says which lease a room was added to", (await admin.get("/api/audit?action=office.assign&limit=200")).data.entries.filter((e) => /; added to lease V-1$/.test(e.detail)).length === 3);
+  // From Rooms: one of several rooms given a last day is a change of its lease, not a lease of its own.
+  const j4Held = (await manager.get(`/api/offices/${j4.id}`)).data.office.assignments.find((a) => a.companyId === vandelay.id);
+  r = await manager.put(`/api/office-assignments/${j4Held.id}`, { endDate: "2026-06-30" });
+  const ended = (await joinedNow()).changes.at(-1);
+  check("changes: a room ended from Rooms stays in its lease, as a change", r.status === 200 && (await leasesOf(vandelay)).length === 2 && (await joinedNow()).changes.length === 7 && ended.kind === "room_removed" && ended.effectiveDate === "2026-07-01"
+    && ended.summary === "Removed J4 (Level 2); its last day is Jun 30, 2026" && ended.monthlyBefore === 1648 && ended.monthlyAfter === 824 && ended.difference === -824, JSON.stringify(ended));
+  check("changes: Finance reads them", (await finance.get(`/api/leases/${joined.id}`)).data.lease.changes.map((m) => m.number).join() === "1,2,3,4,5,6,7");
+  check("changes: all in the audit log", (await admin.get("/api/audit?action=lease.change&limit=200")).data.entries.filter((e) => e.target === "V-1").length === 7);
 }
 
 main()

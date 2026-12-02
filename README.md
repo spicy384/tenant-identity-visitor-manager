@@ -631,12 +631,111 @@ Home.
   a lease of their own (the ones assigned together share one); the assignments made before
   leases became leases the same way. **When the company has a lease running** (active, or
   ending soon), assigning a room asks first: add it to that lease, or make a new one. Added to
-  the lease, the room has the lease's own dates (the date boxes show them and can't be
-  changed) and its rent becomes part of the lease's; invoices already made aren't changed. A
-  room someone else had for part of the lease's term can't join it, and the answer says to
-  make a new lease from the later date instead. With several leases running, each is offered. Moving one office of several to other dates on Rooms gives
+  the lease, the room joins from the From date you give (not before the lease starts) to the
+  lease's end, and its rent is added from that day. With several leases running, each is
+  offered. A room someone else has for some of that time can't join until it is free.
+- **Changes to a lease.** A lease keeps every change made after it began, numbered in order, on its
+  page under **Changes**: the date it took effect, what changed, the monthly rent before and
+  after with the difference, who recorded it and when, and a note (the MOD's number or the
+  date it was signed, say; the signed paper goes under Documents). On a running lease,
+  **Add room** adds one from a date, **Remove** takes one off after its last day (the lease
+  goes on with the rest, and the room is free from the next day), and **Swap** moves the
+  tenant from one room to another from a date, as one change. A room has its own dates within
+  the lease, shown beside it ("from Jun 1, 2026"), and rooms that have left are listed under
+  **Rooms that have left** with the dates they were in. **Rent follows the dates**: a month a
+  room joins or leaves part-way is charged for that room's days, and the invoice line says so
+  ("305 (from Dec 15)"). Editing the lease itself (its dates, rent, rates, yearly increase,
+  deposit, notice period, rooms ticked or unticked, shares) is kept as one change to the whole
+  lease, with what changed; its reference and notes aren't. Giving one of a lease's rooms a last day from
+  Rooms is the same as Remove. A lease's last room can't be removed: end the lease instead.
+  Changes are in the audit log too.
+- **MODs.** A MOD is the formal modification to a lease that Contracts issues. **Create MOD**
+  (on a lease's page, or on **MODs** under Facilities and Finance) opens a blank one with the
+  lease's next number, which you can change. You build it from **sections**, one for each thing
+  it does, so one MOD can do several: a renewal that also adds a room is two sections. Each
+  section comes from a **section template** (Extend the term, Add a room, Remove a room, Change
+  the commencement date, Other) and asks only for what it needs: the new end date, the room and
+  the day it joins, the room and its last day. Its wording is written for you from the template,
+  with the lease's own dates and rooms filled in, and shown as you go; **Write the wording by
+  hand** replaces it for that MOD. An Other section is free text: bullets are fine. **Pricing**
+  is always its own choice, added when the rent changes: the day the rent takes effect, and for
+  each room the lease will have, **As the lease has it** (with its yearly increases), the
+  **Standard room rate**, a **Custom tenant rate**, or a **Custom room rate** (a rate, or a
+  monthly rent); or one **flat rate for the whole lease**. It works out the monthly rent the
+  day before and from that day, and writes the rent line from them, with or without the annual
+  escalation rate. **How it reads** shows the whole MOD, and what is still missing. A draft is
+  saved at any point and follows its lease until it is sent; **Send for review** is offered
+  once nothing is missing, and what the MOD says then is kept as it is. The MODs page lists
+  them all, by status and by what they cover (Renewal, Rate change, Room change, Other).
+  **Section templates** there holds the wording: change it, or add templates of your own, using
+  the places in braces each kind has ({new end date}, {room}, {new rent}); MODs already written
+  keep the wording they were given. Managers and Contracts write MODs and keep the templates;
+  everyone who sees leases reads them. A lease with MODs can't be deleted.
+- **Reviewing a MOD.** A MOD sent for review is approved by each party to it: **Operations**
+  (those who change leases: Managers), **Contracts** (the Contracts role), and **Finance**
+  (those who keep the books) when the MOD changes the rent. Its page shows who has approved,
+  when, and who it still waits for; **Approve** is offered for the party you answer for, and
+  **Take back** withdraws that approval. On the MODs page, **Waiting for my review** lists the
+  ones still waiting for you, with their number. A reviewer can **Change** a MOD in review: what
+  it then says is kept, and the approvals of the other parties are cleared, so they review it
+  again (your own stays; its notes alone clear nothing). A change that takes the rent change
+  out of it takes Finance out of its review. With every approval it needs, the MOD is
+  **Approved** and can no longer be changed. **Send back to draft**, with the reason, takes one
+  in review or approved back to be rewritten: its approvals are cleared, and it is sent for
+  review again when it is ready. Its **History** lists each step with who took it. An
+  administrator answers for all three parties. **Finance's review can be turned off** under
+  Settings > MOD review (administrators): then no MOD waits for Finance, and one in review that
+  waited only for Finance is approved with the approvals it has. Turned on again, MODs still in
+  review that change the rent wait for Finance; ones already approved stay approved. A MOD
+  changes nothing on its lease until it is fully executed and applied (below).
+- **A MOD's PDF.** Every MOD can be opened as a PDF, on one Letter page when it fits: the logo,
+  the centred heading (MODIFICATION 3 / TO / the agreement / BETWEEN / the landlord / AND / the
+  tenant), the opening line, the MOD's wording as a numbered list, the closing line, the
+  witness clause, and a signature block for each party side by side, with the footer on every
+  page. Before it is approved the PDF is a preview marked DRAFT. Once approved, **PDF for
+  signing** has a signature field and a date field for each party, and name and title fields
+  for the tenant, which a PDF reader or a signing service fills in; the landlord's name and
+  title are printed when the template gives them. **Document template**, on the MODs page
+  (Managers and Contracts), is where all of that is written, in the tool: the landlord's name
+  as it signs, the agreement's name, each line of the heading, the opening and closing lines,
+  the witness clause, who signs for the landlord, the footer, the logo (a PNG or JPEG) and
+  where it sits, the list style, the type (Times or Helvetica) and its size. The wording can
+  use the places {number}, {agreement}, {landlord}, {tenant} and {lease}. **Save and preview**
+  shows it on a made-up MOD. The PDF is written by the tool itself, in the standard PDF fonts,
+  so its text is limited to the Western European characters those have.
+- **Signing a MOD, and the lease.** An approved MOD is followed through its signing on its
+  page, under **Signing**: **Mark as sent** when the PDF has gone to the client (nothing is
+  emailed from here; a note says how it went), **Client's signed copy** keeps the copy the
+  client sent back, and **Fully executed copy** keeps the one both parties have signed. Each
+  copy is a PDF or a scan (PNG, JPEG), kept with the lease's documents as well, under
+  Mod/Amendments; the fully executed copy can't be removed. A step can be passed over (a fully
+  executed copy straight after approval), and reads as not recorded. The MODs page lists them
+  by where they stand: approved and to send, with the client, signed by the client, fully
+  executed. Until it is fully executed a MOD can still be sent back to draft; after that it
+  can't be changed. **Applying it** is what changes the lease, offered with the fully executed
+  copy (ticked unless you untick it) or afterwards as **Apply to the lease**: the new end
+  date, each room leaving after its last day or joining from its date, and the rent from the
+  day the MOD gives, exactly as the MOD said when it was approved, all together or not at all.
+  The MOD's page says in words what it will change before, and what it changed after. Each
+  part is kept among the lease's **Changes** under the MOD's number, with one rent line: the
+  monthly rent before the MOD to the rent it set. **The rent a MOD sets takes effect on its
+  day and leaves the days before as they were**: months already past are billed as they were,
+  and a month the rent changes part-way is charged for each part at its own rent. From that
+  day each room has the monthly rent the MOD gave it (or the lease the flat rent), and the
+  yearly increase carries on from those figures on each anniversary after; a short-term
+  renewal still gets its increase on the anniversary. A MOD that moves the **commencement
+  date** moves the anniversaries with it from its day. The lease's page shows the rent as it
+  is today, the next change with the MOD's number, and **Rent by date**: its start, each
+  anniversary and each MOD's day. A later MOD's rent takes effect after an earlier one's; one
+  that can't be applied to the lease as it stands (a room let to someone else since, say)
+  says why, keeps its signed copy, and can be applied once that is put right. Applying can't
+  be undone from the tool: what follows is another MOD, or an edit of the lease, and editing
+  the lease's own rent afterwards changes only the days before the MOD's. Managers and
+  Contracts keep the document template, record the signing and apply MODs; every PDF made,
+  each step of the signing and each MOD applied is in the audit log.
+- **A lease of its own.** Moving one office of several to dates outside its lease's on Rooms gives
   it a lease of its own, with the same rates and yearly increase (not for a fixed rent: change
-  that on the lease). The months already invoiced with that office in the lease it left aren't
+  that on the lease), which the lease it left notes among its changes. The months already invoiced with that office in the lease it left aren't
   billed again on its own lease, which lists them, unless that invoice is voided. A lease that has been
   invoiced can't be deleted, only ended; Home shows the leases ending within 90 days. **A room shared
   between companies** has a lease for each, giving its **share of the room** (50%, say). Each company
@@ -1217,7 +1316,7 @@ database in test/fixtures, made by make-access-fixture.ps1), merging and bulk ch
 (floors and plans, offices, overlapping dates refused, which rate wins, who may see and change them), accounts with several roles, and Security's mail (alarm notices and guard report PDFs made
 up in the real ones' shapes, the .msg and .eml files they come in, unread until opened, by site,
 and the mailbox check against a stand-in for Microsoft Graph), lease notices (a lease's notice date, the mail the app sends against a stand-in
-for Microsoft Graph, the two emails going once each for a term and stopping when notice is recorded, the Contracts role), and themes (a theme file applies only to those who chose it, one that
+for Microsoft Graph, the two emails going once each for a term and stopping when notice is recorded, the Contracts role), MODs (the section templates, what a draft says against its lease, the rent before and after for each way of pricing a room, its number, its review by Operations, Contracts and Finance, a change during review clearing the others' approvals, sending it back, Finance's review turned off and on, its PDF and the document template with a logo, the signed copies, applying it to its lease and the rent by date that follows, who may do what), and themes (a theme file applies only to those who chose it, one that
 styles anything else is left out, and each person's choice is kept beside light or dark). Equipment Checkout's own tests run its directory mode against this app.
 
 ## Not yet tried

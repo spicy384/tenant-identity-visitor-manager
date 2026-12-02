@@ -885,6 +885,28 @@ a.button-link:hover { text-decoration: none; }
 .lease-office-rent input { width: 100%; min-width: 0; }
 .lease-office-rent > span { padding-bottom: 10px; }
 
+/* MODs (29-mods.js): what one says, and the cards of the editor. */
+.mod-language { margin: 4px 0 0; padding-left: 1.5em; display: flex; flex-direction: column; gap: 8px; }
+.mod-problems ul { margin: 4px 0 0; padding-left: 1.2em; }
+.mod-history { margin: 0; padding-left: 1.2em; display: flex; flex-direction: column; gap: 4px; }
+.mod-effects { margin: 4px 0 0; padding-left: 1.2em; display: flex; flex-direction: column; gap: 4px; }
+.mod-steps { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0; padding: 0; list-style: none; }
+.mod-steps li { display: flex; align-items: baseline; gap: 6px; }
+.mod-logo { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.mod-logo img { max-height: 48px; max-width: 200px; background: #fff; border: 1px solid var(--border); border-radius: 6px; padding: 4px; }
+.mod-editor h4 { margin: 10px 0 0; }
+.mod-card { display: flex; flex-direction: column; gap: 10px; padding: 14px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+.mod-card .panel-head, .mod-card .form-grid { margin-bottom: 0; }
+.mod-card .panel-head > div:first-child { flex-wrap: wrap; }
+.mod-text { margin: 0; padding: 10px 12px; border-left: 3px solid var(--primary); border-radius: var(--radius-sm); background: var(--primary-soft); }
+.mod-issues { margin: 0; padding-left: 1.2em; color: var(--danger); font-size: 0.88rem; }
+.mod-totals { margin: 0; }
+.mod-add { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.mod-add select { flex: 1; min-width: 200px; }
+.mod-price-inputs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.mod-price-inputs select { width: auto; min-width: 0; }
+.mod-price-inputs input { width: 8rem; min-width: 0; }
+
 /* ============================================================
    Motion, materials and type (00-motion.js does the gestures)
 

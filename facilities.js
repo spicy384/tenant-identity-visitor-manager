@@ -31,6 +31,7 @@
 const crypto = require("crypto");
 const { localParts } = require("./visit-clock");
 const { increasesOn, factorAfter, escalate, roundMoney } = require("./rent-terms");
+const { createRentSteps } = require("./rent-steps");
 
 const MAX_PLAN_BYTES = 2.75 * 1024 * 1024;
 const REF_RE = /^[A-Za-z0-9_-]{16}$/;
@@ -190,6 +191,8 @@ function imageSize(data) {
 
 function createFacilities({ db, sites, directory, now = Date.now }) {
   const raw = db.raw;
+  // The rent a MOD gave a lease from a date (rent-steps.js).
+  const rentSteps = createRentSteps(raw);
 
   // Room types and classified subcategories to start with, once; rooms made before them are offices.
   if (!db.getSetting("facilities.rooms_seeded")) {
@@ -373,21 +376,16 @@ function createFacilities({ db, sites, directory, now = Date.now }) {
    * { rate, source, monthly, baseRate, baseMonthly }: the last two before any increase.
    */
   function rentUnder(office, siteId, companyId, lease, day, room = null) {
-    const terms = lease || {};
-    const n = lease ? increasesOn(lease, day) : 0;
-    if (lease?.rent_mode === "fixed") {
+    // The terms in force that day: the lease's own, or what a MOD has set from a day on.
+    const t = lease ? rentSteps.termsOn(lease, day) : { terms: {}, step: null, increases: 0, up: 0 };
+    if (t.terms.rent_mode === "fixed") {
       const share = fixedLeaseShare(office, lease, room);
-      const first = lease.monthly_rent || 0;
-      return { rate: null, source: "fixedLease", monthly: money(escalate(first, lease, n) * share), baseRate: null, baseMonthly: money(first * share) };
+      const first = t.terms.monthly_rent || 0;
+      return { rate: null, source: "fixedLease", monthly: money(escalate(first, t.terms, t.up) * share), baseRate: null, baseMonthly: money(first * share) };
     }
     const base = rentOf(office, siteId, companyId, lease, room);
-    return {
-      rate: base.rate === null ? null : Math.round(base.rate * factorAfter(terms, n) * 10000) / 10000,
-      source: base.source,
-      monthly: base.monthly === null ? null : escalate(base.monthly, terms, n),
-      baseRate: base.rate,
-      baseMonthly: base.monthly
-    };
+    const cost = rentSteps.roomOn(t, { officeId: room?.officeId ?? office.id, rate: base.rate, monthly: base.monthly, sharePct: room?.sharePct ?? 100 });
+    return { rate: cost.rate, source: cost.set ? "leaseRoom" : base.source, monthly: cost.monthly, baseRate: cost.baseRate, baseMonthly: cost.baseMonthly };
   }
 
   /** The classifications, every site's rates and every company that has its own, for the caller's sites. */
@@ -637,7 +635,7 @@ function createFacilities({ db, sites, directory, now = Date.now }) {
     const assignable = r.room_type_id ? Boolean(r.type_assignable) : true;
     const status = r.unavailable ? "unavailable" : current ? "occupied" : next ? "upcoming" : assignable ? "available" : "shared";
     // Occupied: what its companies pay. Otherwise what it would cost (its fixed rent, or the office's or site's rate); a shared room costs nothing.
-    const priced = { rate: r.rate, sqft: r.sqft, monthlyRent: r.monthly_rent, classId: r.class_id };
+    const priced = { id: r.id, rate: r.rate, sqft: r.sqft, monthlyRent: r.monthly_rent, classId: r.class_id };
     const rents = holders.map((a) => rentUnder(priced, r.site_id, a.companyId, leaseTerms(a.leaseId), today, a));
     const { rate, source, monthly, baseRate, baseMonthly } = rents.length ? togetherRent(rents) : assignable ? rentUnder(priced, r.site_id, null, null, today) : { rate: null, source: null, monthly: null, baseRate: null, baseMonthly: null };
     // How much of a let room is held today, and how much of it isn't yet.

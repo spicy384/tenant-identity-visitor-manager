@@ -515,6 +515,17 @@ function createAccess({ db, fields }) {
   const canDoContracts = (ctx) => Boolean(ctx.contracts);
   /** Records the notice a tenant gives on a lease: those who change leases (Managers), and Contracts when it sees leases. */
   const canRecordNotice = (ctx) => canEditFacilities(ctx) || (canDoContracts(ctx) && (canReadFacilities(ctx) || canReadFinance(ctx)));
+  /** Writes MODs to leases and keeps their section templates: those who change leases (Managers), and Contracts where it sees leases. */
+  const canDraftMods = canRecordNotice;
+  /**
+   * The parties to a MOD's review this account answers for: Operations (those who change
+   * leases), Contracts, and Finance (those who keep the books), each where it sees leases.
+   */
+  const modParties = (ctx) => [
+    canEditFacilities(ctx) ? "operations" : null,
+    canDoContracts(ctx) && (canReadFacilities(ctx) || canReadFinance(ctx)) ? "contracts" : null,
+    canEditFinance(ctx) ? "finance" : null
+  ].filter(Boolean);
   /** Logs charges to tenants: those who change facilities (Managers) or keep the books (Finance). */
   const canEditCharges = (ctx) => canEditFacilities(ctx) || canEditFinance(ctx);
   /**
@@ -646,7 +657,7 @@ function createAccess({ db, fields }) {
     canSeeClearances,
     canManageBadges,
     canReadFacilities,
-    canEditFacilities, canReadFinance, canEditFinance, canEditCharges, canDoContracts, canRecordNotice,
+    canEditFacilities, canReadFinance, canEditFinance, canEditCharges, canDoContracts, canRecordNotice, canDraftMods, modParties,
     fieldEntitiesFor,
     canManageFields,
     fieldsFor,

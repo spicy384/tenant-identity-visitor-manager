@@ -28,6 +28,8 @@ const { createSecurityMailRoutes } = require("./security-mail-routes");
 const { createMailer } = require("./mailer");
 const { createLeaseNotices } = require("./lease-notices");
 const { createNoticeRoutes } = require("./notice-routes");
+const { createMods } = require("./mods");
+const { createModRoutes } = require("./mod-routes");
 const { createBadgeRoutes } = require("./badge-routes");
 const { createFacilities } = require("./facilities");
 const { createFacilityRoutes } = require("./facility-routes");
@@ -250,6 +252,7 @@ const directory = createDirectory({ db, fields });
 const facilities = createFacilities({ db, sites, directory });
 const storedFiles = createStoredFiles({ db });
 const leases = createLeases({ db, facilities, directory, files: storedFiles });
+const mods = createMods({ db, leases, facilities, files: storedFiles });
 const billing = createBilling({ db, leases, directory });
 const allotments = createAllotments({ db, billing, today: leases.today });
 const insurance = createInsurance({ db, files: storedFiles, today: leases.today });
@@ -399,7 +402,7 @@ app.get("/api/config", (req, res) => {
   const ctx = req.ctx;
   res.json({
     version: pkg.version,
-    access: { role: ctx.role?.id || null, roles: ctx.roles.map((r) => r.id), roleName: ctx.roles.map((r) => r.name).join(", ") || null, isAdmin: ctx.isAdmin, directory: ctx.directory, visitors: ctx.visitors, badges: ctx.badges, clearances: access.canSeeClearances(ctx), facilities: ctx.facilities, finance: ctx.finance, fieldEntities: access.fieldEntitiesFor(ctx), alarms: access.canReadAlarms(ctx), contracts: access.canDoContracts(ctx), recordNotice: access.canRecordNotice(ctx), correctVisits: access.canCorrectVisits(ctx), sitesLimited: Boolean(ctx.sites) },
+    access: { role: ctx.role?.id || null, roles: ctx.roles.map((r) => r.id), roleName: ctx.roles.map((r) => r.name).join(", ") || null, isAdmin: ctx.isAdmin, directory: ctx.directory, visitors: ctx.visitors, badges: ctx.badges, clearances: access.canSeeClearances(ctx), facilities: ctx.facilities, finance: ctx.finance, fieldEntities: access.fieldEntitiesFor(ctx), alarms: access.canReadAlarms(ctx), contracts: access.canDoContracts(ctx), recordNotice: access.canRecordNotice(ctx), draftMods: access.canDraftMods(ctx), modParties: access.modParties(ctx), correctVisits: access.canCorrectVisits(ctx), sitesLimited: Boolean(ctx.sites) },
     branding: branding(),
     visits: access.canReadVisitors(ctx) ? { here: visitors.hereNow(ctx.sites), review: visitors.reviewCount(ctx.sites), expected: events.expectedCount(ctx.sites), badgesLeft: access.canReadBadges(ctx) ? badges.leftCount(ctx.sites) : 0, tempOverdue: access.canReadBadges(ctx) ? badges.overdueCount(ctx.sites) : 0 } : null,
     // Level names only for roles that see them; the rest see badge template images.
@@ -1698,6 +1701,7 @@ app.use(createSecurityMailRoutes({ access, reports: securityReports, mailbox: se
   // The app registration the mailbox is read with: its client ID for the setup steps, and whether it is set up.
   appInfo: () => { const c = entra.config(); return { clientId: c.clientId || null, ready: Boolean(c.tenantId && c.clientId && (c.clientSecret || entra.activeCertificate())) }; } }));
 
+app.use(createModRoutes({ access, mods, auditFrom, admin }));
 app.use(createNoticeRoutes({ mailer, notices: leaseNotices, admin, auditFrom,
   appInfo: () => { const c = entra.config(); return { clientId: c.clientId || null, ready: Boolean(c.tenantId && c.clientId && (c.clientSecret || entra.activeCertificate())) }; } }));
 

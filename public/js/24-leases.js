@@ -128,6 +128,135 @@ async function loadLeases() {
   }));
 }
 
+/** A change in a few words, for the message after one is made: "Change 3: rent $1,000.00 to $1,800.00 a month." */
+function leaseChangeText(change) {
+  if (!change) return "";
+  const rent = change.monthlyBefore === null || change.monthlyAfter === null ? "" : change.difference ? `: rent ${fmtMoney(change.monthlyBefore)} to ${fmtMoney(change.monthlyAfter)} a month` : ": the rent stays the same";
+  return `Change ${change.number}${rent}.`;
+}
+
+/** A change in the monthly rent, signed: "+$600.00", "−$600.00", "No change". */
+const rentChangeText = (n) => (n === null ? "" : n === 0 ? "No change" : `${n > 0 ? "+" : "−"}${fmtMoney(Math.abs(n))}`);
+
+/** A lease's changes, oldest first: when each took effect, what changed, and the monthly rent before and after. */
+function leaseChangesTable(lease) {
+  if (!lease.changes?.length) return h("p", { class: "muted small-text", text: "No changes since the lease was made. A room added, removed or swapped, and any edit to its terms, is kept here with the rent before and after." });
+  return h("div", { class: "table-wrap" }, h("table", { class: "table compact" },
+    h("thead", {}, h("tr", {}, ["No.", "From", "What changed", "Rent a month", "Recorded"].map((t) => h("th", { text: t })))),
+    h("tbody", {}, lease.changes.map((m) => {
+      // A room a MOD added or took off on the day it set the rent: its rent is that MOD's rent change.
+      const withRent = m.kind !== "rent" && Boolean(m.note) && lease.changes.some((x) => x.kind === "rent" && x.note === m.note && x.effectiveDate === m.effectiveDate);
+      return h("tr", {},
+      h("td", { class: "nowrap" }, h("strong", { text: String(m.number) })),
+      h("td", { class: "nowrap small-text", text: m.effectiveDate ? dateText(m.effectiveDate) : "The whole lease" }),
+      h("td", { class: "small-text" }, h("span", { text: m.summary }), m.note ? h("div", { class: "muted pre", text: m.note }) : null),
+      h("td", { class: "small-text nowrap" }, m.monthlyBefore === null || m.monthlyAfter === null ? h("span", { class: "muted", text: withRent ? `With the rent ${m.note} set` : "Not worked out" })
+        : [h("span", { text: `${fmtMoney(m.monthlyBefore)} to ${fmtMoney(m.monthlyAfter)}` }), h("div", {}, h("span", { class: `badge ${m.difference > 0 ? "warn" : m.difference < 0 ? "ok" : "muted"}`, text: rentChangeText(m.difference) }))]),
+      h("td", { class: "small-text", text: `${fmtDateTime(m.at)}${m.by ? ` by ${m.by}` : ""}` }));
+    }))));
+}
+
+/** Today, kept within a lease's dates: when a change to its rooms takes effect unless another day is given. */
+function leaseChangeDay(lease, notBefore = null) {
+  let day = todayISO();
+  if (day < lease.startDate) day = lease.startDate;
+  if (notBefore && day < notBefore) day = notBefore;
+  if (lease.endDate && day > lease.endDate) day = lease.endDate;
+  return day;
+}
+
+/**
+ * The rooms free from a date to a lease's end, to choose one from: load(from) fills the list.
+ * Returns { node, load, room() }.
+ */
+function leaseFreeRooms(lease) {
+  let rooms = [];
+  const select = h("select", { "aria-label": "Room" }, h("option", { value: "", text: "Give the date first" }));
+  const hint = h("span", { class: "hint" });
+  let asked = 0;
+  const load = async (from) => {
+    if (!from) return;
+    asked += 1;
+    const mine = asked;
+    let found = [];
+    try {
+      found = (await api(`/api/offices?${new URLSearchParams({ freeFrom: from, ...(lease.endDate ? { freeTo: lease.endDate } : {}) })}`)).offices;
+    } catch (error) {
+      hint.textContent = error.message;
+    }
+    if (mine !== asked) return;
+    rooms = found.filter((o) => !lease.offices.some((x) => x.officeId === o.id));
+    select.replaceChildren(h("option", { value: "", text: rooms.length ? "Choose a room" : "No room is free for those dates" }),
+      ...rooms.map((o) => h("option", { value: String(o.id), text: [o.name, officeWhere(o), o.sqft !== null ? fmtSqft(o.sqft) : "no size", o.freeShare < 100 ? `${o.freeShare}% free` : null].filter(Boolean).join(" · ") })));
+    hint.textContent = rooms.length ? `${rooms.length} free from ${dateText(from)}${lease.endDate ? ` to the lease's end, ${dateText(lease.endDate)}` : ""}.` : "";
+  };
+  return { node: h("label", { class: "full-row" }, h("span", { text: "Room *" }), select, hint), load, room: () => rooms.find((o) => String(o.id) === select.value) || null };
+}
+
+const LEASE_CHANGE_NOTE = { name: "note", label: "Note (optional)", type: "textarea", rows: 2, placeholder: "Mod 2, signed December 1…", hint: "Kept with this change. The signed paper itself goes under Documents." };
+
+/** Adds a room to a lease from a date, kept among its changes. Resolves the server's answer, or null. */
+async function addLeaseRoom(lease) {
+  const rooms = leaseFreeRooms(lease);
+  const done = await formDialog({
+    title: `Add a room to ${lease.companyName}'s lease`,
+    intro: h("p", { class: "muted full-row", text: `The room joins the lease from that day to its end (${lease.endDate ? dateText(lease.endDate) : "no end date"}). Its rent is added from then, and it is kept under the lease's Changes.` }),
+    fields: [
+      { name: "effectiveDate", label: "From (its first day in the lease)", type: "date", value: leaseChangeDay(lease), required: true, half: true, min: lease.startDate, max: lease.endDate || undefined, onChange: (input) => rooms.load(input.value) },
+      { name: "sharePct", label: "Share of the room (%)", type: "number", half: true, step: "0.01", min: 0.01, max: 100, placeholder: "100", hint: "Empty for all of it that is free." },
+      { node: rooms.node },
+      LEASE_CHANGE_NOTE
+    ],
+    submitLabel: "Add the room",
+    onSubmit: async (v) => {
+      const room = rooms.room();
+      if (!room) throw new Error("Choose the room.");
+      return api(`/api/leases/${lease.id}/rooms`, { method: "POST", body: { officeId: room.id, sharePct: v.sharePct || room.freeShare, effectiveDate: v.effectiveDate, note: v.note } });
+    }
+  });
+  if (done) toast(`Room added. ${leaseChangeText(done.change)}`);
+  return done;
+}
+
+/** Takes a room off a lease after its last day, kept among its changes. */
+async function removeLeaseRoom(lease, room) {
+  const done = await formDialog({
+    title: `Remove ${room.name} from the lease`,
+    intro: h("p", { class: "muted full-row", text: `${room.name} leaves the lease after its last day and is free from the next; the lease goes on with its other rooms. Its rent is charged up to that day, and it is kept under the lease's Changes.` }),
+    fields: [
+      { name: "lastDay", label: "Its last day in the lease", type: "date", value: leaseChangeDay(lease, room.startDate), required: true, min: room.startDate, max: lease.endDate || undefined },
+      LEASE_CHANGE_NOTE
+    ],
+    submitLabel: "Remove the room",
+    onSubmit: (v) => api(`/api/leases/${lease.id}/rooms/${room.officeId}/remove`, { method: "POST", body: { lastDay: v.lastDay, note: v.note } })
+  });
+  if (done) toast(`${room.name} removed. ${leaseChangeText(done.change)}`);
+  return done;
+}
+
+/** The tenant swaps one of a lease's rooms for another from a date, as one change. */
+async function moveLeaseRoom(lease, room) {
+  const rooms = leaseFreeRooms(lease);
+  const done = await formDialog({
+    title: `Swap ${room.name} for another room`,
+    intro: h("p", { class: "muted full-row", text: `${room.name} leaves the lease the day before, and the new room joins that day, to the lease's end. Rent follows from that day, and the swap is kept as one entry under the lease's Changes.` }),
+    fields: [
+      { name: "effectiveDate", label: "First day in the new room", type: "date", value: leaseChangeDay(lease, room.startDate), required: true, half: true, min: room.startDate, max: lease.endDate || undefined, onChange: (input) => rooms.load(input.value) },
+      { name: "sharePct", label: "Share of the new room (%)", type: "number", half: true, step: "0.01", min: 0.01, max: 100, placeholder: "100", hint: "Empty for all of it that is free." },
+      { node: rooms.node },
+      LEASE_CHANGE_NOTE
+    ],
+    submitLabel: "Swap rooms",
+    onSubmit: async (v) => {
+      const to = rooms.room();
+      if (!to) throw new Error("Choose the room they move to.");
+      return api(`/api/leases/${lease.id}/rooms/${room.officeId}/move`, { method: "POST", body: { toOfficeId: to.id, sharePct: v.sharePct || to.freeShare, effectiveDate: v.effectiveDate, note: v.note } });
+    }
+  });
+  if (done) toast(`Rooms swapped. ${leaseChangeText(done.change)}`);
+  return done;
+}
+
 /** A lease's dialog. onChange: called after the lease or its documents change, for the page behind it. */
 async function openLease(id, onChange = () => {}) {
   let lease;
@@ -138,18 +267,27 @@ async function openLease(id, onChange = () => {}) {
     if (location.hash.startsWith("#lease/")) history.back();
     return;
   }
+  // Its MODs (29-mods.js): the formal modifications written to it.
+  const leaseMods = (await api(`/api/mods?leaseId=${lease.id}`).catch(() => ({ mods: [] }))).mods;
   const fact = (label, value) => (value === null || value === undefined || value === "" ? null : [h("dt", { text: label }), h("dd", {}, value)]);
-  const fixed = lease.rentMode === "fixed";
+  // As its rent is worked out now: its own terms, or what a MOD has set from a day on (rentStep).
+  const fixed = lease.rentModeNow === "fixed";
+  const step = lease.rentStep;
   const raised = lease.increases > 0;
   const customRooms = lease.offices.filter((o) => o.rateSource === "leaseRoom").length;
   const nextYear = lease.schedule.find((y) => y.when === "next");
+  // The next day its rent changes is a MOD's, not a yearly increase.
+  const nextByMod = Boolean(nextYear) && nextYear.mod !== null && nextYear.mod !== undefined;
   // The year after a term that ends before it: no increase is due, but a renewal would start here.
   const yearAfter = lease.schedule.find((y) => y.when === "after");
   const yearText = (y) => `${dateText(y.from)}: ${y.rate !== null ? `${fmtRate(y.rate)}, ` : ""}${y.monthly === null ? "" : `${fmtMoney(y.monthly)}/month`}`;
-  const rentBasis = fixed ? `${fmtMoney(lease.monthlyRent)} a month${lease.escalationPct ? " in the first year" : ", fixed"}`
+  const rentBasis = step ? `As MOD ${step.modNumber || ""} set it from ${dateText(step.effectiveDate)}: ${step.mode === "flat" ? `${fmtMoney(step.flatMonthly)} a month for the lease` : "a rent for each room"}`
+    : fixed ? `${fmtMoney(lease.monthlyRent)} a month${lease.escalationPct ? " in the first year" : ", fixed"}`
     : lease.classRates.length || customRooms ? [lease.classRates.length ? `Rates at the start: ${lease.classRates.map((c) => `${c.name} ${fmtRate(c.rate)}`).join(", ")} a month` : null, customRooms ? `${customRooms} ${customRooms === 1 ? "room" : "rooms"} at a custom rate` : null].filter(Boolean).join("; ")
     : "From the rates: each office's size times its rate (or its fixed monthly rent)";
   const asOfWord = lease.status === "upcoming" ? "when it starts" : lease.status === "ended" ? null : "now";
+  // Rooms are added, swapped and removed from a date while the lease runs.
+  const mayChangeRooms = canEditFacilities() && lease.status !== "ended";
   const body = h("div", { class: "detail" },
     h("p", {}, h("span", { class: `badge ${LEASE_STATUS[lease.status].cls}`, text: LEASE_STATUS[lease.status].label }), " ", leaseNoticeBadge(lease)),
     h("dl", { class: "facts inline-facts" },
@@ -162,29 +300,48 @@ async function openLease(id, onChange = () => {}) {
       fact("Rent", `${rentBasis}${lease.escalationPct ? `, up ${lease.escalationPct}% each year from ${lease.commencementSet ? "its commencement" : "its start"} (${dateText(lease.commencementDate)})` : ""}`),
       fact(asOfWord ? `Rent ${asOfWord}` : "Last rent", h("span", {}, h("strong", { text: rentText(lease) }), lease.currentYearly === null ? "" : ` (${fmtMoney(lease.currentYearly)} a year)`, raised ? ` after ${lease.increases} yearly ${lease.increases === 1 ? "increase" : "increases"}` : "")),
       fact(asOfWord ? `Rate ${asOfWord}` : "Last rate", lease.currentRate === null ? null : `${fmtRate(lease.currentRate)} a month`),
-      fact("Next increase", nextYear ? yearText(nextYear) : null),
+      fact(nextByMod ? "Next change" : "Next increase", nextYear ? `${yearText(nextYear)}${nextByMod ? ` (MOD ${nextYear.mod})` : ""}` : null),
       fact("If renewed", yearAfter ? `${yearText(yearAfter)}, at the same yearly increase` : null),
       fact("Deposit", lease.deposit ? fmtMoney(lease.deposit) : null),
       fact("Space", lease.sqft ? fmtSqft(lease.sqft) : null),
       fact("Invoiced", [lease.invoiced.length ? lease.invoiced.map((p) => monthText(p)).join(", ") : null,
         lease.invoicedBefore?.length ? `${lease.invoicedBefore.map((p) => monthText(p)).join(", ")} on the lease its room was in before` : null].filter(Boolean).join("; ") || "Not yet"),
       fact("Notes", lease.notes ? h("span", { class: "pre", text: lease.notes }) : null)),
-    h("h4", { text: "Offices" }),
+    h("div", { class: "panel-head" }, h("h4", { text: "Offices" }),
+      mayChangeRooms ? h("button", { type: "button", class: "secondary small", text: "Add room", onclick: () => leaseDialog?.finish("add-room") }) : null),
     lease.offices.length
       ? h("div", { class: "table-wrap" }, h("table", { class: "table compact" },
-        h("thead", {}, h("tr", {}, ["Office", "Floor", ...(multiSite() ? ["Site"] : []), "Size", ...(fixed ? [] : raised ? ["Base rate", "Base a month", "Rate now", "A month now", "A year now"] : ["Rate", "A month", "A year"])].map((t) => h("th", { text: t })))),
+        h("thead", {}, h("tr", {}, ["Office", "Floor", ...(multiSite() ? ["Site"] : []), "Size", ...(fixed ? [] : raised ? ["Base rate", "Base a month", "Rate now", "A month now", "A year now"] : ["Rate", "A month", "A year"]), ...(mayChangeRooms ? [""] : [])].map((t) => h("th", { text: t })))),
         h("tbody", {}, lease.offices.map((o) => h("tr", {},
-          h("td", {}, h("strong", { text: o.name }), h("div", { class: "muted small-text", text: [fixed ? null : o.className, !fixed && o.rateSource === "leaseRoom" ? "custom rate" : null, o.sharePct < 100 ? `${o.sharePct}% of the room` : null, o.sharedWith.length ? `shared with ${o.sharedWith.map((x) => `${x.companyName} ${x.sharePct}%`).join(", ")}` : null].filter(Boolean).join(" · ") })),
+          h("td", {}, h("strong", { text: o.name }), h("div", { class: "muted small-text", text: [fixed ? null : o.className, !fixed && o.rentSet ? `rent as MOD ${step?.modNumber || ""} set it` : !fixed && o.rateSource === "leaseRoom" ? "custom rate" : null, o.sharePct < 100 ? `${o.sharePct}% of the room` : null, o.sharedWith.length ? `shared with ${o.sharedWith.map((x) => `${x.companyName} ${x.sharePct}%`).join(", ")}` : null].filter(Boolean).join(" · ") }),
+            // A change added it after the lease began, or takes it off before the end.
+            o.joins || o.leaves ? h("div", { class: "small-text" }, h("span", { class: `badge ${o.upcoming ? "warn" : "muted"}`, text: [o.joins ? `${o.upcoming ? "joins" : "from"} ${dateText(o.joins)}` : null, o.leaves ? `until ${dateText(o.leaves)}` : null].filter(Boolean).join(", ") })) : null),
           h("td", { class: "small-text", text: o.floorName }),
           multiSite() ? h("td", { class: "small-text", text: o.siteName }) : null,
           h("td", { class: "small-text", text: fmtSqft(o.sqft) }),
-          fixed ? null : h("td", { class: "small-text", text: fmtRate(o.rate) }),
-          !fixed && raised ? h("td", { class: "small-text", text: fmtMoney(o.monthly) }) : null,
+          fixed ? null : h("td", { class: "small-text", text: fmtRate(o.baseRate) }),
+          !fixed && raised ? h("td", { class: "small-text", text: fmtMoney(o.baseMonthly) }) : null,
           !fixed && raised ? h("td", { class: "small-text", text: fmtRate(o.currentRate) }) : null,
           fixed ? null : h("td", { class: "small-text", text: fmtMoney(o.currentMonthly) }),
-          fixed ? null : h("td", { class: "small-text", text: fmtMoney(o.currentYearly) }))))))
-      : h("p", { class: "muted", text: "No offices: a fixed rent only." }),
-    lease.schedule.length ? [h("h4", { text: "Rent by year" }), leaseScheduleTable(lease)] : null,
+          fixed ? null : h("td", { class: "small-text", text: fmtMoney(o.currentYearly) }),
+          mayChangeRooms ? h("td", { class: "nowrap" }, h("div", { class: "btn-row" },
+            h("button", { type: "button", class: "link-btn small-text", text: "Swap", title: `Move from ${o.name} to another room from a date`, onclick: () => leaseDialog?.finish({ moveRoom: o }) }),
+            h("button", { type: "button", class: "link-btn danger-text small-text", text: "Remove", title: `Take ${o.name} off the lease after a last day`, onclick: () => leaseDialog?.finish({ removeRoom: o }) }))) : null)))))
+      : h("p", { class: "muted", text: fixed ? "No offices: a fixed rent only." : "No offices in it now." }),
+    lease.formerOffices?.length ? [h("h4", { text: "Rooms that have left" }), h("div", { class: "table-wrap" }, h("table", { class: "table compact" },
+      h("thead", {}, h("tr", {}, ["Office", "Floor", ...(multiSite() ? ["Site"] : []), "Size", "In the lease"].map((t) => h("th", { text: t })))),
+      h("tbody", {}, lease.formerOffices.map((o) => h("tr", { class: "muted" },
+        h("td", {}, h("strong", { text: o.name }), o.sharePct < 100 ? h("div", { class: "small-text", text: `${o.sharePct}% of the room` }) : null),
+        h("td", { class: "small-text", text: o.floorName }),
+        multiSite() ? h("td", { class: "small-text", text: o.siteName }) : null,
+        h("td", { class: "small-text", text: fmtSqft(o.sqft) }),
+        h("td", { class: "small-text nowrap", text: `${dateText(o.startDate)} to ${dateText(o.endDate)}` }))))))] : null,
+    h("div", { class: "panel-head" }, h("h4", { text: leaseMods.length ? `MODs (${leaseMods.length})` : "MODs" }),
+      canDraftMods() ? h("button", { type: "button", class: "secondary small", text: "Create MOD", onclick: () => leaseDialog?.finish("create-mod") }) : null),
+    modLeaseTable(leaseMods, (m) => leaseDialog?.finish({ openMod: m.id })),
+    h("h4", { text: lease.changes?.length ? `Changes (${lease.changes.length})` : "Changes" }),
+    leaseChangesTable(lease),
+    lease.schedule.length ? [h("h4", { text: lease.rentSteps.length ? "Rent by date" : "Rent by year" }), leaseScheduleTable(lease)] : null,
     h("div", { class: "panel-head" }, h("h4", { text: "Documents" }),
       canEditFacilities() ? h("button", { type: "button", class: "secondary small", text: "Add documents", onclick: () => leaseDialog?.finish("add-documents") }) : null),
     lease.documents.length
@@ -195,7 +352,7 @@ async function openLease(id, onChange = () => {}) {
           h("td", { class: "small-text", text: LEASE_DOCUMENT_KINDS[d.kind] }),
           h("td", { class: "nowrap small-text", text: fileSizeText(d.size) }),
           h("td", { class: "small-text", text: `${fmtDateTime(d.createdAt)}${d.createdBy ? ` by ${d.createdBy}` : ""}` }),
-          h("td", {}, canEditFacilities() ? h("button", { type: "button", class: "link-btn danger-text", text: "Remove", onclick: () => leaseDialog?.finish({ removeDocument: d }) }) : null))))))
+          h("td", {}, canEditFacilities() && d.modStage !== "executed" ? h("button", { type: "button", class: "link-btn danger-text", text: "Remove", onclick: () => leaseDialog?.finish({ removeDocument: d }) }) : null))))))
       : h("p", { class: "muted small-text", text: canEditFacilities() ? "No documents yet. Add the lease agreement, its mods and amendments, and anything that supports them." : "No documents yet." }),
     h("p", { class: "muted small-text", text: `Added ${fmtDateTime(lease.createdAt)}${lease.createdBy ? ` by ${lease.createdBy}` : ""}${lease.updatedAt !== lease.createdAt ? `; changed ${fmtDateTime(lease.updatedAt)}${lease.updatedBy ? ` by ${lease.updatedBy}` : ""}` : ""}.` }));
   let leaseDialog = null;
@@ -207,6 +364,26 @@ async function openLease(id, onChange = () => {}) {
   if (canEditFacilities()) actions.push({ label: "Edit", kind: "primary", value: "edit" });
   const result = await openDialog({ title: `${lease.companyName}${lease.reference ? `: lease ${lease.reference}` : "'s lease"}`, body, wide: true, actions, onOpen: (d) => { leaseDialog = d; } });
   try {
+    if (result === "add-room" || result?.removeRoom || result?.moveRoom) {
+      const done = result === "add-room" ? await addLeaseRoom(lease) : result.removeRoom ? await removeLeaseRoom(lease, result.removeRoom) : await moveLeaseRoom(lease, result.moveRoom);
+      if (done) {
+        loadLeases();
+        onChange();
+      }
+      return openLease(id, onChange);
+    }
+    if (result === "create-mod") {
+      const saved = await editMod(lease.id, null);
+      if (saved) {
+        toast(`MOD ${saved.number} saved as a draft.`);
+        await openMod(saved.id);
+      }
+      return openLease(id, onChange);
+    }
+    if (result?.openMod) {
+      await openMod(result.openMod);
+      return openLease(id, onChange);
+    }
     if (result === "add-documents") {
       if (await addLeaseDocuments(lease)) onChange();
       return openLease(id, onChange);
@@ -259,7 +436,8 @@ function leaseScheduleTable(lease) {
       rated ? h("td", { class: "small-text", text: fmtRate(y.rate) }) : null,
       h("td", { class: "small-text" }, y.when === "now" ? h("strong", { text: fmtMoney(y.monthly) }) : fmtMoney(y.monthly)),
       h("td", { class: "small-text", text: fmtMoney(y.yearly) }),
-      h("td", {}, y.when === "now" ? h("span", { class: "badge ok", text: lease.status === "ended" ? "Last" : lease.status === "upcoming" ? "First" : "Now" }) : y.when === "next" ? h("span", { class: "badge muted", text: "Next" }) : y.when === "after" ? h("span", { class: "badge muted", text: "If renewed" }) : null))))));
+      h("td", { class: "small-text" }, y.when === "now" ? h("span", { class: "badge ok", text: lease.status === "ended" ? "Last" : lease.status === "upcoming" ? "First" : "Now" }) : y.when === "next" ? h("span", { class: "badge muted", text: "Next" }) : y.when === "after" ? h("span", { class: "badge muted", text: "If renewed" }) : "",
+        y.mod !== null && y.mod !== undefined ? ` MOD ${y.mod}` : ""))))));
 }
 
 /** Whole years from one date to another, and a date's nth anniversary, as the server counts them. */
@@ -501,8 +679,11 @@ async function editLease(lease, { companyId = null } = {}) {
     picker.setFixed(mode === "fixed");
   };
   const rentPreview = h("p", { class: "message full-row small-text", hidden: true });
+  // Once a MOD has set the rent from a day on, what is here is the rent before that day.
+  const firstStep = lease?.rentSteps?.length ? lease.rentSteps[0] : null;
   const showRent = (inputs) => {
-    rentPreview.textContent = leaseRentPreview(inputs, classes.filter((c) => classRate(c.key)).map((c) => ({ name: c.name, rate: classRate(c.key) })));
+    rentPreview.textContent = firstStep ? `${firstStep.modNumber ? `MOD ${firstStep.modNumber}` : "A MOD"} set this lease's rent from ${dateText(firstStep.effectiveDate)}: the rent here is what it was before that day. The rent since is changed by another MOD.`
+      : leaseRentPreview(inputs, classes.filter((c) => classRate(c.key)).map((c) => ({ name: c.name, rate: classRate(c.key) })));
     rentPreview.hidden = !rentPreview.textContent;
   };
   const saved = await formDialog({

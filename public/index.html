@@ -375,6 +375,35 @@
       <div class="table-wrap"><table class="table" id="leases-table"><thead></thead><tbody></tbody></table></div>
     </section>
 
+    <!-- MODs to leases (29-mods.js) -->
+    <section id="view-mods" class="view" data-title="MODs" hidden>
+      <div class="toolbar">
+        <input type="search" id="mods-search" placeholder="Search company, lease, number or wording" aria-label="Search MODs" />
+        <select id="mods-status" aria-label="Which MODs">
+          <option value="">Any status</option>
+          <option value="draft">Draft</option>
+          <option value="mine">Waiting for my review</option>
+          <option value="review">In review</option>
+          <option value="approved">Approved, to send</option>
+          <option value="sent">With the client</option>
+          <option value="partial">Signed by the client</option>
+          <option value="executed">Fully executed</option>
+        </select>
+        <select id="mods-tag" aria-label="What they cover">
+          <option value="">Covers anything</option>
+          <option value="renewal">Renewal</option>
+          <option value="rate">Rate change</option>
+          <option value="rooms">Room change</option>
+          <option value="other">Other</option>
+        </select>
+        <span class="spacer"></span>
+        <button type="button" id="mods-document" class="secondary">Document template</button>
+        <button type="button" id="mods-templates" class="secondary">Section templates</button>
+        <button type="button" id="mods-add" class="primary">Create MOD</button>
+      </div>
+      <div class="table-wrap"><table class="table phone-cards" id="mods-table"><thead></thead><tbody></tbody></table></div>
+    </section>
+
     <!-- Certificates of insurance (27-insurance.js) -->
     <section id="view-insurance" class="view" data-title="Insurance" hidden>
       <div class="toolbar">
@@ -466,6 +495,9 @@
           <div class="settings-group"><span class="settings-group-label">Security</span>
             <button type="button" data-tab="badges">Badges and clearances</button>
             <button type="button" data-tab="security-mail">Security mail</button>
+          </div>
+          <div class="settings-group"><span class="settings-group-label">Leases</span>
+            <button type="button" data-tab="mods">MOD review</button>
           </div>
           <div class="settings-group"><span class="settings-group-label">Notices</span>
             <button type="button" data-tab="lease-notices">Lease notices</button>
@@ -584,6 +616,7 @@
   <script src="/js/26-security-mail.js"></script>
   <script src="/js/27-insurance.js"></script>
   <script src="/js/28-notices.js"></script>
+  <script src="/js/29-mods.js"></script>
   <script src="/js/13-app.js"></script>
 </body>
 </html>

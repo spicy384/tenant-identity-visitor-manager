@@ -101,9 +101,42 @@ function createFinanceRoutes({ access, leases, billing, allotments, quickbooks, 
   });
 
   router.put("/api/leases/:id", editLeases, (req, res) => {
+    const had = leases.changesOf(idOf(req)).length;
     const lease = leases.update(idOf(req), req.body || {}, { scope: scope(req), by: staffName(req) });
     auditFrom(req, "lease.update", lease.reference || `#${lease.id}`, leaseWords(lease));
+    // What the edit changed is kept among the lease's changes.
+    for (const change of lease.changes.slice(had)) auditChange(req, lease, change);
     res.json({ ok: true, lease });
+  });
+
+  // --- changes to a lease's rooms: one added, removed or swapped from a date --------------------------------------
+
+  const usd = (n) => (n === null || n === undefined ? "unknown" : n.toLocaleString("en-US", { style: "currency", currency: "USD" }));
+  const auditChange = (req, lease, change) => auditFrom(req, "lease.change", lease.reference || `#${lease.id}`,
+    `${lease.companyName}, change ${change.number}: ${change.summary}${change.effectiveDate ? `, from ${change.effectiveDate}` : ""}; rent a month ${usd(change.monthlyBefore)} to ${usd(change.monthlyAfter)}${change.note ? `. Note: ${change.note}` : ""}`);
+
+  /** Adds rooms to a lease from a date: { officeIds (or officeId), shares: { officeId: percentage } (or sharePct), effectiveDate, note }. */
+  router.post("/api/leases/:id/rooms", editLeases, (req, res) => {
+    const body = req.body || {};
+    const ids = Array.isArray(body.officeIds) ? body.officeIds : [body.officeId];
+    const { lease, change } = leases.addOffices(idOf(req), ids.map((officeId) => ({ officeId, sharePct: body.shares?.[officeId] ?? body.sharePct })), { scope: scope(req), by: staffName(req), effectiveDate: body.effectiveDate, note: body.note });
+    auditChange(req, lease, change);
+    res.json({ ok: true, lease, change });
+  });
+
+  /** Takes a room off a lease after a last day: { lastDay, note }. */
+  router.post("/api/leases/:id/rooms/:officeId/remove", editLeases, (req, res) => {
+    const { lease, change } = leases.removeOffice(idOf(req), idOf(req, "officeId"), { lastDay: req.body?.lastDay, note: req.body?.note, scope: scope(req), by: staffName(req) });
+    auditChange(req, lease, change);
+    res.json({ ok: true, lease, change });
+  });
+
+  /** Swaps one of a lease's rooms for another from a date: { toOfficeId, effectiveDate, sharePct, note }. */
+  router.post("/api/leases/:id/rooms/:officeId/move", editLeases, (req, res) => {
+    const body = req.body || {};
+    const { lease, change } = leases.moveOffice(idOf(req), idOf(req, "officeId"), positiveInt(body.toOfficeId), { effectiveDate: body.effectiveDate, sharePct: body.sharePct, note: body.note, scope: scope(req), by: staffName(req) });
+    auditChange(req, lease, change);
+    res.json({ ok: true, lease, change });
   });
 
   router.delete("/api/leases/:id", editLeases, (req, res) => {

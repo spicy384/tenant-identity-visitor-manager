@@ -721,6 +721,100 @@ CREATE TABLE IF NOT EXISTS lease_documents (
   created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS lease_documents_lease ON lease_documents(lease_id);
+
+-- What changed in a lease after it was made: a room added, removed or swapped from a date
+-- (effective_date: the first day of the change), its dates changed, or its terms edited
+-- (no date: the whole lease), each with the monthly rent before and after.
+CREATE TABLE IF NOT EXISTS lease_changes (
+  id INTEGER PRIMARY KEY,
+  lease_id INTEGER NOT NULL REFERENCES leases(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL,
+  effective_date TEXT,
+  summary TEXT NOT NULL,
+  monthly_before REAL,
+  monthly_after REAL,
+  note TEXT,
+  created_by TEXT,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS lease_changes_lease ON lease_changes(lease_id);
+
+-- MODs (mods.js): the formal modifications to a lease that Contracts issues. A MOD is made of
+-- sections, each from a section template (its wording with places for the lease's own dates,
+-- rooms and rents), and one pricing block; all of it is the JSON in content. Once sent on from
+-- draft, what it said then is kept in snapshot.
+CREATE TABLE IF NOT EXISTS mod_templates (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  wording TEXT NOT NULL DEFAULT '',
+  position INTEGER NOT NULL DEFAULT 0,
+  created_by TEXT,
+  created_at INTEGER NOT NULL,
+  updated_by TEXT,
+  updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS mods (
+  id INTEGER PRIMARY KEY,
+  lease_id INTEGER NOT NULL REFERENCES leases(id) ON DELETE CASCADE,
+  number TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'draft',
+  content TEXT NOT NULL,
+  snapshot TEXT,
+  notes TEXT,
+  created_by TEXT,
+  created_at INTEGER NOT NULL,
+  updated_by TEXT,
+  updated_at INTEGER NOT NULL,
+  submitted_by TEXT,
+  submitted_at INTEGER,
+  approved_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS mods_lease ON mods(lease_id);
+-- The approvals a MOD in review has: one for each party that has given its own (operations,
+-- contracts, finance). And what has happened to a MOD since it was first sent, for its history.
+CREATE TABLE IF NOT EXISTS mod_reviews (
+  mod_id INTEGER NOT NULL REFERENCES mods(id) ON DELETE CASCADE,
+  party TEXT NOT NULL,
+  signed_by TEXT,
+  signed_at INTEGER NOT NULL,
+  PRIMARY KEY (mod_id, party)
+);
+CREATE TABLE IF NOT EXISTS mod_events (
+  id INTEGER PRIMARY KEY,
+  mod_id INTEGER NOT NULL REFERENCES mods(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL,
+  party TEXT,
+  note TEXT,
+  created_by TEXT,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS mod_events_mod ON mod_events(mod_id);
+-- The rent a MOD gives a lease from a date (rent-steps.js): one flat rent, or a monthly rent for
+-- each room (lease_rent_step_rooms: for the share of the room the lease has), as they were on
+-- that day; yearly increases carry on from them. commencement_date is set when the step moved
+-- the commencement date, with what it was before (null: the lease's start).
+CREATE TABLE IF NOT EXISTS lease_rent_steps (
+  id INTEGER PRIMARY KEY,
+  lease_id INTEGER NOT NULL REFERENCES leases(id) ON DELETE CASCADE,
+  mod_id INTEGER REFERENCES mods(id) ON DELETE SET NULL,
+  effective_date TEXT NOT NULL,
+  mode TEXT NOT NULL,
+  flat_monthly REAL,
+  commencement_date TEXT,
+  prior_commencement TEXT,
+  created_by TEXT,
+  created_at INTEGER NOT NULL,
+  UNIQUE (lease_id, effective_date)
+);
+CREATE TABLE IF NOT EXISTS lease_rent_step_rooms (
+  step_id INTEGER NOT NULL REFERENCES lease_rent_steps(id) ON DELETE CASCADE,
+  office_id INTEGER NOT NULL,
+  rate REAL,
+  monthly REAL NOT NULL,
+  share_pct REAL NOT NULL DEFAULT 100,
+  PRIMARY KEY (step_id, office_id)
+);
 -- A document's file goes with it, however it goes (a lease's removal takes its documents).
 CREATE TRIGGER IF NOT EXISTS lease_documents_file AFTER DELETE ON lease_documents BEGIN
   DELETE FROM stored_files WHERE id = OLD.file_id;
@@ -888,6 +982,19 @@ const ADDED_COLUMNS = [
   ["leases", "notice_intent", "TEXT"],
   ["leases", "notice_by", "TEXT"],
   ["leases", "notice_at", "INTEGER"],
+  ["mods", "approved_at", "INTEGER"],
+  // A MOD after it is approved: sent to the client, their signed copy back, fully executed, applied to its lease.
+  ["mods", "sent_at", "INTEGER"],
+  ["mods", "sent_by", "TEXT"],
+  ["mods", "partial_at", "INTEGER"],
+  ["mods", "partial_by", "TEXT"],
+  ["mods", "executed_at", "INTEGER"],
+  ["mods", "executed_by", "TEXT"],
+  ["mods", "applied_at", "INTEGER"],
+  ["mods", "applied_by", "TEXT"],
+  // A lease's document that is a MOD's signed copy: which MOD, and which copy (partial, executed).
+  ["lease_documents", "mod_id", "INTEGER REFERENCES mods(id) ON DELETE SET NULL"],
+  ["lease_documents", "mod_stage", "TEXT"],
   // A room's type and, when classified, its subcategory.
   ["offices", "room_type_id", "INTEGER REFERENCES room_types(id)"],
   ["offices", "class_id", "INTEGER REFERENCES room_classes(id)"],
