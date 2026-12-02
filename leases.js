@@ -17,9 +17,14 @@
  *
  * A lease also keeps its papers: the agreement, mods and amendments, and supporting documents, as stored
  * files, which go when the lease does.
+ *
+ * A lease with an end date has a notice date (notice-terms.js): the last day its tenant can say
+ * whether they are staying, its notice period before the end. The notice they give is kept with
+ * the lease for that term: a new end date starts over.
  */
 const { localParts } = require("./visit-clock");
 const { commencementOf, anniversary, increasesOn, factorAfter, escalate, roundMoney } = require("./rent-terms");
+const { noticeTerms, noticeOf, INTENTS, MAX_NOTICE_DAYS } = require("./notice-terms");
 
 const RENT_MODES = ["rates", "fixed"];
 const DOCUMENT_KINDS = ["agreement", "amendment", "supporting"];
@@ -210,8 +215,9 @@ function createLeases({ db, facilities, directory, files, now = Date.now }) {
     return rows;
   }
 
-  function leaseOut(r, { day = today() } = {}) {
+  function leaseOut(r, { day = today(), terms = noticeTerms(db.readDoc) } = {}) {
     if (!r) return null;
+    const notice = noticeOf({ endDate: r.end_date, noticeDays: r.notice_days, noticeDate: r.notice_date, noticeIntent: r.notice_intent, noticeBy: r.notice_by, noticeAt: r.notice_at }, terms, day);
     const offices = officesOf(r);
     // Rent now; not started yet, when it starts; ended, when it ended.
     const asOf = r.start_date > day ? r.start_date : r.end_date && r.end_date < day ? r.end_date : day;
@@ -230,6 +236,9 @@ function createLeases({ db, facilities, directory, files, now = Date.now }) {
       commencementSet: Boolean(r.commencement_date),
       endDate: r.end_date || null,
       status: statusOf(r, day),
+      // The lease's own notice period in days (null: the usual one; 0: none), and where it stands on notice.
+      noticeDays: r.notice_days ?? null,
+      notice: notice && { ...notice, sent: raw.prepare("SELECT kind, sent_at AS at FROM lease_notices_sent WHERE lease_id = ? AND end_date = ? ORDER BY sent_at").all(r.id, r.end_date) },
       rentMode: r.rent_mode,
       monthlyRent: r.monthly_rent ?? null,
       classRates: facilities.leaseRates(r.id),
@@ -291,8 +300,9 @@ function createLeases({ db, facilities, directory, files, now = Date.now }) {
     if (companyId) { where.push("l.company_id = ?"); params.push(Number(companyId)); }
     const rows = raw.prepare(`${LEASE_SELECT}${where.length ? ` WHERE ${where.join(" AND ")}` : ""} ORDER BY coalesce(c.name, l.company_name) COLLATE NOCASE, l.start_date DESC`).all(...params);
     const day = today();
+    const terms = noticeTerms(db.readDoc);
     const words = String(q || "").toLowerCase().split(/\s+/).filter(Boolean);
-    return rows.map((r) => leaseOut(r, { day })).filter((l) => visible(l, scope)
+    return rows.map((r) => leaseOut(r, { day, terms })).filter((l) => visible(l, scope)
       && (!status || (status === "current" ? ["active", "ending"].includes(l.status) : l.status === status))
       && words.every((w) => [l.companyName, l.reference, ...l.offices.map((o) => `${o.name} ${o.floorName} ${o.siteName}`)].some((s) => String(s || "").toLowerCase().includes(w))));
   }
@@ -331,6 +341,14 @@ function createLeases({ db, facilities, directory, files, now = Date.now }) {
       out.classRates = input.classRates;
     }
     if (input.escalationPct !== undefined) out.escalationPct = amountInput(input.escalationPct, "yearly increase", { max: 100 });
+    if (input.noticeDays !== undefined) {
+      if (input.noticeDays === null || input.noticeDays === "") out.noticeDays = null;
+      else {
+        const n = Number(input.noticeDays);
+        if (!Number.isInteger(n) || n < 0 || n > MAX_NOTICE_DAYS) throw fail(400, `The notice period must be a whole number of days from 0 to ${MAX_NOTICE_DAYS}.`);
+        out.noticeDays = n;
+      }
+    }
     if (input.reference !== undefined) out.reference = text(input.reference, 80);
     if (input.notes !== undefined) out.notes = text(input.notes, 2000);
     const mode = out.rentMode ?? existing?.rentMode;
@@ -401,8 +419,8 @@ function createLeases({ db, facilities, directory, files, now = Date.now }) {
     let id;
     db.transaction(() => {
       const t = now();
-      id = raw.prepare(`INSERT INTO leases (reference, company_id, company_name, start_date, commencement_date, end_date, rent_mode, monthly_rent, deposit, escalation_pct, notes, created_by, created_at, updated_by, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(v.reference ?? null, v.company.id, v.company.name, v.startDate, v.commencementDate ?? null, v.endDate ?? null, v.rentMode,
+      id = raw.prepare(`INSERT INTO leases (reference, company_id, company_name, start_date, commencement_date, end_date, notice_days, rent_mode, monthly_rent, deposit, escalation_pct, notes, created_by, created_at, updated_by, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(v.reference ?? null, v.company.id, v.company.name, v.startDate, v.commencementDate ?? null, v.endDate ?? null, v.noticeDays ?? null, v.rentMode,
         v.monthlyRent ?? null, v.deposit ?? null, v.escalationPct ?? null, v.notes ?? null, by, t, by, t).lastInsertRowid;
       for (const officeId of officeIds) {
         const { assignment } = assignNamed(officeId, { companyId: v.company.id, startDate: v.startDate, endDate: v.endDate ?? null, sharePct: officeShares?.get(officeId) }, { scope, by });
@@ -435,11 +453,14 @@ function createLeases({ db, facilities, directory, files, now = Date.now }) {
     const mode = v.rentMode ?? existing.rentMode;
     if (officeIds && !officeIds.length && mode !== "fixed") throw fail(400, "A lease without offices needs a fixed rent.");
     db.transaction(() => {
-      raw.prepare(`UPDATE leases SET reference = ?, company_id = ?, company_name = ?, start_date = ?, commencement_date = ?, end_date = ?, rent_mode = ?, monthly_rent = ?, deposit = ?, escalation_pct = ?, notes = ?, updated_by = ?, updated_at = ? WHERE id = ?`)
+      raw.prepare(`UPDATE leases SET reference = ?, company_id = ?, company_name = ?, start_date = ?, commencement_date = ?, end_date = ?, notice_days = ?, rent_mode = ?, monthly_rent = ?, deposit = ?, escalation_pct = ?, notes = ?, updated_by = ?, updated_at = ? WHERE id = ?`)
         .run(v.reference !== undefined ? v.reference : existing.reference, next.companyId, next.companyName, next.startDate,
-          v.commencementDate !== undefined ? v.commencementDate : existing.commencementSet ? existing.commencementDate : null, next.endDate, mode,
+          v.commencementDate !== undefined ? v.commencementDate : existing.commencementSet ? existing.commencementDate : null, next.endDate,
+          v.noticeDays !== undefined ? v.noticeDays : existing.noticeDays, mode,
           v.monthlyRent !== undefined ? v.monthlyRent : existing.monthlyRent, v.deposit !== undefined ? v.deposit : existing.deposit,
           v.escalationPct !== undefined ? v.escalationPct : existing.escalationPct, v.notes !== undefined ? v.notes : existing.notes, by, now(), id);
+      // Notice was given for the term that ended on the old date: another end date starts over.
+      if (next.endDate !== existing.endDate) raw.prepare("UPDATE leases SET notice_date = NULL, notice_intent = NULL, notice_by = NULL, notice_at = NULL WHERE id = ?").run(id);
       // Offices it no longer covers are taken off it; the rest follow its company and dates.
       const keep = officeIds ? new Set(officeIds) : null;
       for (const o of existing.offices) {
@@ -593,6 +614,44 @@ function createLeases({ db, facilities, directory, files, now = Date.now }) {
     return r ? { leaseId: r.lease_id, offices: r.n } : null;
   }
 
+  // --- notice -------------------------------------------------------------------------------------
+
+  /**
+   * Keeps the notice a tenant gave for this term: the day they gave it, and whether they are
+   * renewing or leaving (null: they haven't said which). Only a lease with an end date and a
+   * notice period has a notice to give.
+   */
+  function recordNotice(id, { date, intent = null } = {}, { scope = null, by = null } = {}) {
+    const existing = get(id, { scope });
+    if (!existing) throw fail(404, "No such lease, or not at your sites.");
+    if (!existing.notice) throw fail(409, existing.endDate ? "This lease needs no notice." : "A lease with no end date has no notice to give.");
+    const day = dateInput(date, "day they gave notice");
+    if (day > today()) throw fail(400, "The day they gave notice can't be in the future.");
+    const which = intent === null || intent === undefined || intent === "" ? null : String(intent);
+    if (which !== null && !INTENTS.includes(which)) throw fail(400, "Say whether they are renewing or leaving, or leave it open.");
+    raw.prepare("UPDATE leases SET notice_date = ?, notice_intent = ?, notice_by = ?, notice_at = ? WHERE id = ?").run(day, which, by, now(), id);
+    return get(id);
+  }
+
+  /** Takes back the notice recorded for this term (recorded by mistake). */
+  function clearNotice(id, { scope = null } = {}) {
+    const existing = get(id, { scope });
+    if (!existing) throw fail(404, "No such lease, or not at your sites.");
+    if (!existing.notice?.received) throw fail(409, "No notice is recorded for this lease.");
+    raw.prepare("UPDATE leases SET notice_date = NULL, notice_intent = NULL, notice_by = NULL, notice_at = NULL WHERE id = ?").run(id);
+    return get(id);
+  }
+
+  /** Leases whose notice date is near or has passed with no notice given, soonest first, at the caller's sites. */
+  function noticesDue({ scope = null } = {}) {
+    return list({ scope }).filter((l) => l.notice && ["due", "past"].includes(l.notice.state)).sort((a, b) => a.notice.deadline.localeCompare(b.notice.deadline));
+  }
+
+  /** Records that a notice email of a kind went out for a lease's term. */
+  function markNoticeSent(id, kind, endDate, recipients) {
+    raw.prepare("INSERT OR REPLACE INTO lease_notices_sent (lease_id, kind, end_date, sent_at, recipients) VALUES (?, ?, ?, ?, ?)").run(Number(id), kind, endDate, now(), recipients);
+  }
+
   // --- rent ------------------------------------------------------------------------------------------
 
   /**
@@ -638,7 +697,7 @@ function createLeases({ db, facilities, directory, files, now = Date.now }) {
       .sort((a, b) => a.endDate.localeCompare(b.endDate));
   }
 
-  return { adoptAssignments, list, get, create, update, addOffices, remove, addDocument, getDocument, removeDocument, documentFile, syncAfterAssignment, mayLeave, leave, leaseOfAssignment, rentFor, coveringMonth, endingSoon, today };
+  return { adoptAssignments, list, get, create, update, addOffices, remove, recordNotice, clearNotice, noticesDue, markNoticeSent, addDocument, getDocument, removeDocument, documentFile, syncAfterAssignment, mayLeave, leave, leaseOfAssignment, rentFor, coveringMonth, endingSoon, today };
 }
 
 module.exports = { createLeases, RENT_MODES, periodInput, monthBounds, periodName, money, dateInput, amountInput, text, fail };

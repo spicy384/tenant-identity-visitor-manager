@@ -34,6 +34,7 @@ function createPrefs({ db, access, themes = { has: (id) => id === STANDARD_THEME
     guardReports: (ctx) => access.canReadAlarms(ctx),
     occupancy: (ctx) => access.canReadFacilities(ctx),
     leasesEnding: (ctx) => access.canReadFacilities(ctx) || access.canReadFinance(ctx),
+    leaseNotices: (ctx) => access.canReadFacilities(ctx) || access.canReadFinance(ctx),
     insurance: (ctx) => access.canReadFacilities(ctx) || access.canReadFinance(ctx),
     insuranceExpiring: (ctx) => access.canReadFacilities(ctx) || access.canReadFinance(ctx),
     overdueInvoices: (ctx) => access.canReadFinance(ctx)
@@ -42,9 +43,10 @@ function createPrefs({ db, access, themes = { has: (id) => id === STANDARD_THEME
   const DEFAULTS = {
     security: ["clearanceQueue", "alarms", "rechecks", "debriefed", "badgesOut", "here"],
     responder: ["alarms", "guardReports"],
-    admin: ["here", "expected", "badgeNeeded", "rechecks", "badgesOut", "tenants", "occupancy", "overdueInvoices", "leasesEnding", "insurance"],
+    admin: ["here", "expected", "badgeNeeded", "rechecks", "badgesOut", "tenants", "occupancy", "overdueInvoices", "leasesEnding", "leaseNotices", "insurance"],
+    contracts: ["leaseNotices", "leasesEnding", "insurance", "tenants", "occupancy"],
     finance: ["overdueInvoices", "leasesEnding", "insurance", "occupancy", "tenants"],
-    manager: ["badgeNeeded", "expected", "here", "review", "badgesOut", "tenants", "occupancy", "leasesEnding", "insuranceExpiring", "insurance", "overdueInvoices"],
+    manager: ["badgeNeeded", "expected", "here", "review", "badgesOut", "tenants", "occupancy", "leasesEnding", "leaseNotices", "insuranceExpiring", "insurance", "overdueInvoices"],
     other: ["badgeNeeded", "expected", "here", "review", "badgesOut", "tenants", "occupancy", "leasesEnding", "insurance", "overdueInvoices"]
   };
 

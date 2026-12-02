@@ -176,7 +176,7 @@ function guestBadgeCell(e, g) {
   const may = canGiveBadges() && canEditVisitors() && g.status === "expected";
   const reserved = g.badge?.source === "reserved";
   const pickBadge = async () => {
-    // Only the badges here at this guest's own clearance level (uncleared ones, while their
+    // Only the badges here weighted as this guest's own clearance (uncleared ones, while their
     // clearance doesn't count); for an event still to come those out now are offered too.
     let free;
     let later;

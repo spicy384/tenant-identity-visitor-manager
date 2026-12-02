@@ -102,9 +102,10 @@ function createBadges({ db, clearance, now = Date.now }) {
    * Badges the caller may see. state: "available" (active, not held), "assigned", "lost",
    * "retired", "left" (visitor badges still out with visitors who have no open visit),
    * "temporary" (temporary badges out), "overdue" (temporary badges not back by their time).
-   * temporary: true or false limits to temporary or regular badges.
+   * temporary: true or false limits to temporary or regular badges. levelRank: only the badges
+   * at a level of that weighting (several levels can share one).
    */
-  function list({ q = "", type = null, state = null, expiringDays = 30, levelId = null, siteId = null, sites = null, temporary = null, limit = 200, offset = 0 } = {}) {
+  function list({ q = "", type = null, state = null, expiringDays = 30, levelId = null, levelRank = null, siteId = null, sites = null, temporary = null, limit = 200, offset = 0 } = {}) {
     const where = [];
     const params = [];
     const sc = scope(sites);
@@ -115,6 +116,7 @@ function createBadges({ db, clearance, now = Date.now }) {
     // levelId "none": Uncleared badges.
     if (levelId === "none") where.push("b.clearance_level_id IS NULL");
     else if (levelId) { where.push("b.clearance_level_id = ?"); params.push(levelId); }
+    if (Number.isInteger(levelRank)) { where.push("b.clearance_level_id IN (SELECT id FROM clearance_levels WHERE rank = ?)"); params.push(levelRank); }
     if (siteId) { const v = validAt([siteId]); where.push(v.sql); params.push(...v.params); }
     if (state === "available") where.push("b.status = 'active' AND a.id IS NULL");
     if (state === "assigned") where.push("a.id IS NOT NULL");
@@ -342,19 +344,20 @@ function createBadges({ db, clearance, now = Date.now }) {
 
   // A person's own badge that is out: never a visitor badge, nor one lent for the day.
   const OWN_BADGES = `FROM badge_assignments a JOIN badges b ON b.id = a.badge_id JOIN people p ON p.id = a.holder_id
-    LEFT JOIN clearance_levels l ON l.id = b.clearance_level_id
+    LEFT JOIN clearance_levels l ON l.id = b.clearance_level_id LEFT JOIN clearance_levels pl ON pl.id = p.clearance_level_id
     WHERE a.holder_kind = 'person' AND a.returned_at IS NULL AND a.temporary = 0 AND b.temporary = 0 AND b.type <> 'visitor'`;
 
   /**
    * The badges these people hold as their own whose clearance level isn't the one their holder
-   * has on record: for Security to bring into line once it has validated the clearance. Each is
+   * has on record, nor one weighted the same (levels of one weighting stand in for each other):
+   * for Security to bring into line once it has validated the clearance. Each is
    * { id, label, type, levelName, holderId, holderName }.
    */
   function outOfStep(personIds) {
     const ids = [...new Set(personIds.map(Number))].filter((n) => Number.isInteger(n) && n > 0);
     if (!ids.length) return [];
     return raw.prepare(`SELECT b.id, b.number, b.facility_code, b.type, l.name AS level_name, p.id AS holder_id, p.first_name, p.last_name ${OWN_BADGES}
-      AND p.id IN (${inList(ids)}) AND b.clearance_level_id IS NOT p.clearance_level_id ORDER BY p.last_name, p.first_name, a.assigned_at`).all(...ids)
+      AND p.id IN (${inList(ids)}) AND b.clearance_level_id IS NOT p.clearance_level_id AND (l.id IS NULL OR pl.id IS NULL OR l.rank <> pl.rank) ORDER BY p.last_name, p.first_name, a.assigned_at`).all(...ids)
       .map((r) => ({ id: r.id, label: badgeLabel(r.facility_code, r.number), type: r.type, levelName: r.level_name || null, holderId: r.holder_id, holderName: `${r.first_name} ${r.last_name}` }));
   }
 
@@ -456,21 +459,24 @@ function createBadges({ db, clearance, now = Date.now }) {
   const keptLast = (found, h) => [...found.filter((b) => isReservedFor(b, h)), ...found.filter((b) => !b.reservedFor.length), ...found.filter((b) => reservedForOther(b, h))];
 
   /**
-   * Whether a badge is one to offer `h`. A visitor is offered only the badges at their own
-   * clearance level: the level Security validated, or uncleared badges while their clearance
-   * doesn't count. They may still hold a lower one (refusal decides that), given by its number.
-   * A badge kept for them is always on offer to them, whatever its level.
+   * Whether a badge is one to offer `h`. A visitor is offered only the badges weighted as their
+   * own clearance: those at the level Security validated or at any other level of the same
+   * weighting, or uncleared badges while their clearance doesn't count. They may still hold a
+   * lower one (refusal decides that), given by its number. A badge kept for them is always on
+   * offer to them, whatever its level.
    */
   function offered(h) {
     if (h.kind !== "visitor") return () => true;
-    const own = clearance.effectiveLevel(h)?.id ?? null;
-    return (b) => (b.clearanceLevelId ?? null) === own || isReservedFor(b, h);
+    const own = clearance.effectiveLevel(h) ?? null;
+    if (!own) return (b) => !b.clearanceLevelId || isReservedFor(b, h);
+    const rank = new Map(clearance.levels().map((l) => [l.id, l.rank]));
+    return (b) => (Boolean(b.clearanceLevelId) && rank.get(b.clearanceLevelId) === own.rank) || isReservedFor(b, h);
   }
 
   /**
    * Active, unheld badges `h` may be given, among those `sites` sees: their own kind, or with
    * `temporary` (a person only) the ones they may borrow for the day, the temporary stock of
-   * their kind first, then visitor badges. For a visitor, only those at their own clearance level.
+   * their kind first, then visitor badges. For a visitor, only those weighted as their own clearance.
    * A visitor badge kept for them comes first; one kept for other visitors is on offer too, after the rest.
    */
   function availableFor(kind, holderId, { sites = null, temporary = false } = {}) {
@@ -485,7 +491,7 @@ function createBadges({ db, clearance, now = Date.now }) {
   /**
    * The visitor badges a visitor may be given at an event still to come on `day`, among those
    * `sites` sees: those out now count, being due back by then, but not one whose expiry comes
-   * before that day. Only those at their own clearance level, as in availableFor.
+   * before that day. Only those weighted as their own clearance, as in availableFor.
    */
   function availableLater(visitorId, day, { sites = null } = {}) {
     const h = holder("visitor", visitorId);

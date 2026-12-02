@@ -387,6 +387,32 @@ check("debrief: the badges still held that the new level doesn't cover are named
   check("own level: validated as uncleared, the uncleared ones", numbers() === "OL-U");
   check("own level: a person borrowing a visitor badge still sees all they may hold", badges.availableFor("person", fsp.id, { temporary: true }).filter((b) => b.number.startsWith("OL-")).length === 3);
   void olU;
+
+  // Levels can share a weighting: a badge at any of them is on offer to someone at another.
+  const sorted = (list) => list.map((b) => b.number).filter((n) => n.startsWith("OL-")).sort().join();
+  const partner = clearance.createLevel({ name: "TS Partner", rank: L.TS.rank });
+  const olP = badges.create({ number: "OL-TSP", type: "visitor", clearanceLevelId: partner.id });
+  clearance.validate({ kind: "visitor", id: own.id, levelId: L.TS.id, by: "security" });
+  check("same weighting: validated at TS, the badges at a level weighted the same are offered too", sorted(badges.availableFor("visitor", own.id)) === "OL-TS,OL-TSP");
+  check("same weighting: for an event still to come as well", sorted(badges.availableLater(own.id, "2099-01-01")) === "OL-TS,OL-TSP");
+  clearance.validate({ kind: "visitor", id: own.id, levelId: partner.id, by: "security" });
+  check("same weighting: and the other way round", sorted(badges.availableFor("visitor", own.id)) === "OL-TS,OL-TSP");
+  check("same weighting: such a badge can be given", badges.assign(olP.id, { kind: "visitor", holderId: own.id }, { by: "desk" }).holder.name === "Olga Ownlevel");
+  badges.takeBack(olP.id);
+  check("same weighting: the list by weighting has every level of it, and no other", sorted(badges.list({ type: "visitor", levelRank: L.TS.rank, limit: 5000 }).badges) === "OL-TS,OL-TSP"
+    && sorted(badges.list({ type: "visitor", levelRank: L.Secret.rank, limit: 5000 }).badges) === "OL-S");
+  clearance.validate({ kind: "visitor", id: own.id, levelId: L.Secret.id, by: "security" });
+  check("same weighting: a lower clearance is offered neither", sorted(badges.availableFor("visitor", own.id)) === "OL-S"
+    && /doesn't cover/.test(badges.refusal(badges.get(olP.id), badges.holder("visitor", own.id)) || ""));
+  clearance.validate({ kind: "visitor", id: own.id, levelId: null, by: "security" });
+  check("same weighting: nor someone uncleared, whatever the weighting", sorted(badges.availableFor("visitor", own.id)) === "OL-U");
+  // A person's own badge at a level weighted as their clearance isn't one for Security to bring into line.
+  const wes = directory.createPerson({ firstName: "Wes", lastName: "Weighting", companyId: acme.id });
+  clearance.validate({ kind: "person", id: wes.id, levelId: L.TS.id, by: "security" });
+  const wesOwn = badges.create({ number: "OL-WES", type: "tenant", clearanceLevelId: partner.id });
+  const wesLow = badges.create({ number: "OL-WLOW", type: "tenant", clearanceLevelId: L.Secret.id });
+  for (const b of [wesOwn, wesLow]) badges.assign(b.id, { kind: "person", holderId: wes.id }, { by: "desk" });
+  check("same weighting: a person's badge at a level weighted as their clearance isn't out of step, a lower one is", badges.outOfStep([wes.id]).map((b) => b.label).join() === "OL-WLOW");
 }
 
 // --- several points of contact -------------------------------------------------------------------

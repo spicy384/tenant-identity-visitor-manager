@@ -2,7 +2,8 @@
  * Routes for leases, charges, invoices, payments, the billing settings and QuickBooks.
  *
  * Leases, and the documents kept with them: seen with facilities or finance access (read), changed
- * with facilities edit (Managers). The price list and charges: seen likewise, kept by those who change facilities or
+ * with facilities edit (Managers). The notice a tenant gives on a lease is recorded by those who
+ * change leases and by Contracts. The price list and charges: seen likewise, kept by those who change facilities or
  * keep the books (Managers and Finance). Invoices, payments and balances: seen with finance
  * read (Managers), made and changed with finance edit (Finance, administrators), as are the
  * billing settings and the QuickBooks connection. Everything follows the caller's sites: the
@@ -38,6 +39,7 @@ function createFinanceRoutes({ access, leases, billing, allotments, quickbooks, 
   const need = (test, message) => (req, res, next) => (test(req.ctx) ? next() : res.status(403).json({ error: message }));
   const seesLeases = need((ctx) => access.canReadFacilities(ctx) || access.canReadFinance(ctx), "This account can't see leases.");
   const editLeases = need(access.canEditFacilities, "Only those who change facilities change leases.");
+  const recordsNotice = need(access.canRecordNotice, "Only those who change leases, and Contracts, record a tenant's notice.");
   const seesCharges = need((ctx) => access.canReadFacilities(ctx) || access.canReadFinance(ctx), "This account can't see charges.");
   const editCharges = need(access.canEditCharges, "This account can't log charges.");
   const readFinance = need(access.canReadFinance, "This account can't see invoices and payments.");
@@ -72,6 +74,11 @@ function createFinanceRoutes({ access, leases, billing, allotments, quickbooks, 
     res.json({ leases: leases.endingSoon({ scope: scope(req) }) });
   });
 
+  /** Leases whose notice date is near or has passed with no notice recorded, soonest first. */
+  router.get("/api/leases/notices", seesLeases, (req, res) => {
+    res.json({ leases: leases.noticesDue({ scope: scope(req) }) });
+  });
+
   router.get("/api/leases/:id", seesLeases, (req, res) => {
     const lease = leases.get(idOf(req), { scope: scope(req) });
     if (!lease) throw fail(404, "No such lease, or not at your sites.");
@@ -85,7 +92,7 @@ function createFinanceRoutes({ access, leases, billing, allotments, quickbooks, 
     res.json({ rent: leases.rentFor(lease.id, str(req.query.period, 7) || leases.today().slice(0, 7)) });
   });
 
-  const leaseWords = (l) => `${l.companyName}: ${l.offices.map((o) => (o.sharePct < 100 ? `${o.name} (${o.sharePct}%)` : o.name)).join(", ") || "no offices"}, ${l.startDate} to ${l.endDate || "no end date"}${l.rentMode === "fixed" ? `, $${l.monthlyRent}/month` : l.classRates.length ? `, rates ${l.classRates.map((c) => `${c.name} $${c.rate}`).join(", ")}` : ", rent from the rates"}${l.offices.filter((o) => o.ownRate !== null || o.ownMonthly !== null).map((o) => `, ${o.name} at $${o.ownMonthly !== null ? `${o.ownMonthly}/month` : `${o.ownRate}/sq ft`}`).join("")}${l.escalationPct ? `, up ${l.escalationPct}% a year` : ""}`;
+  const leaseWords = (l) => `${l.companyName}: ${l.offices.map((o) => (o.sharePct < 100 ? `${o.name} (${o.sharePct}%)` : o.name)).join(", ") || "no offices"}, ${l.startDate} to ${l.endDate || "no end date"}${l.rentMode === "fixed" ? `, $${l.monthlyRent}/month` : l.classRates.length ? `, rates ${l.classRates.map((c) => `${c.name} $${c.rate}`).join(", ")}` : ", rent from the rates"}${l.offices.filter((o) => o.ownRate !== null || o.ownMonthly !== null).map((o) => `, ${o.name} at $${o.ownMonthly !== null ? `${o.ownMonthly}/month` : `${o.ownRate}/sq ft`}`).join("")}${l.escalationPct ? `, up ${l.escalationPct}% a year` : ""}${l.noticeDays !== null ? `, notice ${l.noticeDays} days` : ""}`;
 
   router.post("/api/leases", editLeases, (req, res) => {
     const lease = leases.create(req.body || {}, { scope: scope(req), by: staffName(req) });
@@ -103,6 +110,22 @@ function createFinanceRoutes({ access, leases, billing, allotments, quickbooks, 
     const lease = leases.remove(idOf(req), { scope: scope(req) });
     auditFrom(req, "lease.remove", lease.reference || `#${lease.id}`, leaseWords(lease));
     res.json({ ok: true });
+  });
+
+  // --- a lease's notice -------------------------------------------------------------------------------
+
+  /** The notice a tenant gave for this term: { date, intent } (intent: renew, leave, or none yet). */
+  router.put("/api/leases/:id/notice", recordsNotice, (req, res) => {
+    const lease = leases.recordNotice(idOf(req), { date: req.body?.date, intent: req.body?.intent ?? null }, { scope: scope(req), by: staffName(req) });
+    const r = lease.notice.received;
+    auditFrom(req, "lease.notice_recorded", lease.reference || `#${lease.id}`, `${lease.companyName}: given ${r.date}${r.intent === "renew" ? ", renewing" : r.intent === "leave" ? ", leaving" : ""}; notice date ${lease.notice.deadline}`);
+    res.json({ ok: true, lease });
+  });
+
+  router.delete("/api/leases/:id/notice", recordsNotice, (req, res) => {
+    const lease = leases.clearNotice(idOf(req), { scope: scope(req) });
+    auditFrom(req, "lease.notice_cleared", lease.reference || `#${lease.id}`, lease.companyName);
+    res.json({ ok: true, lease });
   });
 
   // --- a lease's documents ----------------------------------------------------------------------------

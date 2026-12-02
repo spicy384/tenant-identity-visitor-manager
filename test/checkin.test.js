@@ -544,6 +544,22 @@ async function main() {
   check("clearance: one kept before a lower validation can't be handed over, and check-in says why", r.assigned?.number === "CL-TS" && /doesn't cover badge CL-TS/.test(r.assigned.problem || "") && offered(r.available) === "CL-S", JSON.stringify(r).slice(0, 300));
   check("clearance: nor issued by number", (await desk.post(`/api/visits/${cleoVisit.id}/badge`, { number: "CL-TS" })).status === 409);
   check("clearance: a lower badge they may hold isn't offered, but can still be given by its number", (await desk.post(`/api/visits/${cleoVisit.id}/badge`, { number: "CL-U" })).status === 200);
+  // Levels can share a weighting: a badge at any of them is on offer to a visitor at another.
+  const secretRank = (await admin.get("/api/clearance")).data.levels.find((l) => l.name === "Secret").rank;
+  const likeSecret = (await admin.post("/api/clearance/levels", { name: "Secret Partner", rank: secretRank })).data.level;
+  await security.post("/api/badges", { number: "CL-SP", type: "visitor", clearanceLevelId: likeSecret.id });
+  const ofPartnerOut = (await security.post("/api/badges", { number: "CL-SPX", type: "visitor", clearanceLevelId: likeSecret.id })).data.badge;
+  await security.put(`/api/badges/${ofPartnerOut.id}`, { status: "retired" });
+  const wade = await guest("Wade");
+  await security.post("/api/clearance/validate", { kind: "visitor", id: wade.id, levelId: levelIds.Secret });
+  check("same weighting: a visitor is offered the badges at a level weighted as their own", offered((await desk.get(`/api/badge-holders/visitor/${wade.id}?site=${site.id}`)).data.available) === "CL-S,CL-SP");
+  const wadeVisit = (await desk.post("/api/checkins", { visitorId: wade.id, siteId: site.id, hostId: host.id, purpose: "Review", idType: "Passport" })).data.visit;
+  r = (await desk.get(`/api/visits/${wadeVisit.id}/badge-plan`)).data;
+  check("same weighting: check-in lists them, and those of that weighting that can't be given", offered(r.available) === "CL-S,CL-SP" && r.unavailable.some((b) => b.number === "CL-SPX" && b.unavailable === "Retired")
+    && !r.unavailable.some((b) => ["CL-TS", "CL-U", "CL-S", "CL-SP"].includes(b.number)), JSON.stringify(r.unavailable.map((b) => b.number)));
+  check("same weighting: its level isn't named to the desk", r.kind.cleared === true && r.kind.levelName === null && !("rank" in r.kind) && !/Partner/.test(JSON.stringify(r)));
+  r = await desk.post(`/api/visits/${wadeVisit.id}/badge`, { number: "CL-SP" });
+  check("same weighting: and one is issued", r.status === 200, JSON.stringify(r.data));
 
   check("contact: but not at a site that isn't its own", (await harborDesk.post("/api/checkins", { visitorId: nia.id, siteId: other.id, hostId: riverRita.id, purpose: "Conference room", idType: "Passport" })).status === 403);
 

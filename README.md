@@ -113,7 +113,7 @@ The design and decisions are in [PLAN.md](PLAN.md).
 - **Field access.** A grid of roles × fields, each cell hidden, read only or can change. The
   server leaves hidden fields out of every response, CSV export and search: searching for a
   value in a field you can't see finds nothing.
-- **Roles.** Administrator, Manager, Front desk, Security, Viewer, Finance, Alarm responder,
+- **Roles.** Administrator, Manager, Front desk, Security, Viewer, Finance, Contracts, Alarm responder,
   and any you add. Each role reaches
   the directory and visitors separately (none, read, or read and change). Equipment
   Checkout has a column in the grid already, for phase 3.
@@ -237,8 +237,9 @@ The design and decisions are in [PLAN.md](PLAN.md).
      Nothing is picked for it: typing chooses a badge only when the number is exactly one of
      them, or leaves just one. It must be an active visitor badge, valid at the site, that the
      visitor may hold.
-     The free badges listed are only those at the visitor's own clearance level (the level
-     Security validated; uncleared ones while their clearance doesn't count). A lower badge
+     The free badges listed are only those weighted as the visitor's own clearance (at the
+     level Security validated or any other level given the same order; uncleared ones while
+     their clearance doesn't count). A lower badge
      their clearance covers isn't listed, but can still be given by typing its whole number.
      A visitor whose clearance doesn't count (not validated by Security, or due a re-check)
      has a note saying so, and can be
@@ -361,7 +362,8 @@ The design and decisions are in [PLAN.md](PLAN.md).
   a clearance level goes only to someone whose clearance covers it. A badge can be given to
   anyone, whatever site they work at. The app refuses anything else, whoever asks, and that
   includes a badge reserved for a visitor or picked ahead for an expected guest: Pick badge lists,
-  with a filter by number, only the ones at that guest's own clearance level, as does giving a
+  with a filter by number, only the ones weighted as that guest's own clearance (their level, or
+  another given the same order under Settings > Badges), as does giving a
   visitor a badge from their record or at check-in. A badge kept for someone whose clearance later
   no longer covers it can't be handed over; check-in says so and asks for another. Staff
   limited to some sites see the badges valid at any of their sites.
@@ -604,7 +606,9 @@ Home.
   balances. The built-in **Finance** role sees every financial detail (leases, rates, charges)
   and keeps the books: it logs charges, makes and issues invoices, records payments, and keeps
   the billing settings and the QuickBooks connection. Administrators can do it all. Settings >
-  Roles gives any role finance access (none, read, or read and change).
+  Roles gives any role finance access (none, read, or read and change). The built-in
+  **Contracts** role reads the tenants and their leases, and records the notice a tenant
+  gives on one; Settings > Roles gives any other role that with **Does Contracts' work**.
 - **Leases** (Facilities > Leases, also under Finance > Leases, and the Leases panel on a company's page): a company's agreement for offices, from a start date to an
   end date (none: month to month), with a reference, a deposit and notes. Rent comes from the
   rates or is a fixed amount a month. A lease has its own **rates by classification** (Unclassified,
@@ -646,6 +650,37 @@ Home.
   also keeps its **documents**: the agreement, mods and amendments, and supporting documents (PDF, Word, Excel,
   PNG or JPEG, up to 25 MB each), encrypted with the rest of the database. Whoever sees the lease
   sees them, and whoever changes leases adds and removes them, each in the audit log.
+- **Notice dates.** A tenant must say whether they are staying a number of days before
+  their lease ends: its **notice period**. Every lease with an end date therefore has a
+  **notice date**, the last day to give notice. The period is the usual one (Settings > Lease
+  notices, 60 days to begin with) unless the lease has its own (**Notice period** on the
+  lease; 0 for none). The lease's page says where it stands, and Leases and a company's page
+  mark it: **Notice due** in the days before the date, **Notice overdue** once it has passed
+  with nothing recorded. **Record notice** (Managers and Contracts) keeps the day the tenant
+  gave notice and whether they are **renewing** or **leaving**; it can be changed or taken
+  back. Notice is for one term: a new end date starts over. The **Lease notices due** module
+  on Home lists the leases waiting, and all of it is in the audit log.
+- **Lease notices** (Settings > Lease notices, administrators). The app emails your Contracts
+  and Operations people about a notice date, so someone writes to the tenant: once when the
+  date is **10 days away** (or nearer, for a lease first seen late), and once more when it
+  passed **5 days ago** and still no notice is recorded. Each email names the company, its
+  lease (reference, rooms, term, notice period and date, rent now) and the company's **points
+  of contact** with their email addresses, and links to the lease when `APP_URL` is set. Each
+  goes once for a term and stops when the tenant's notice is recorded. Set who gets them (one
+  address to a line; a group's address works), the usual notice period and the two numbers
+  of days. **Waiting to go** shows what would be sent, which is worth reading before turning
+  the notices on: every lease already past its notice date with nothing recorded gets its
+  overdue email on the first run. The app checks every hour; **Send what is waiting now**
+  doesn't wait. The app writes to staff only: writing to the tenant stays with you.
+- **Outgoing mail** (Settings > Outgoing mail, administrators). The app sends from one
+  mailbox, through Microsoft Graph, as the app registration under Settings > Microsoft Entra
+  ID. That registration needs Microsoft Graph's **Mail.Send** application permission (with
+  admin consent), and an Exchange application access policy should limit it to that mailbox;
+  the page gives the steps. If the app also reads Security's mailbox, make the policy's scope
+  a mail-enabled security group holding both. A shared mailbox is best: a copy of everything
+  sent stays in its Sent Items. **Send a test** sends a short message to an address you give.
+  The page's log says what kind of message went and to how many addresses, never to whom.
+  Nothing is sent until this is turned on.
 - **Insurance** (Facilities > Insurance, and the Insurance panel on a company's page): each
   company's certificates of insurance, with the insurer, what it covers, when the cover starts
   and when it expires (the earliest policy on the certificate), and a copy (a PDF, or a PNG or
@@ -1170,7 +1205,7 @@ is imported. Columns for fields the importer can't change are skipped and listed
 npm test
 ```
 
-Twenty suites: the encrypted database (nothing readable on disk, wrong key refused, rekey),
+Twenty-one suites: the encrypted database (nothing readable on disk, wrong key refused, rekey),
 field access and site limits (the most important), visitors (name matching, end of day across
 time zones and daylight-saving changes, retention, merging), Entra sign-in against a fake
 Microsoft, the HTTP API end to end, the kiosk and visitor routes end to end, the API for other
@@ -1181,7 +1216,8 @@ receive a level name, pick levels by image, and are shown the right badge), impo
 database in test/fixtures, made by make-access-fixture.ps1), merging and bulk changes (custom badge fields too), and facilities
 (floors and plans, offices, overlapping dates refused, which rate wins, who may see and change them), accounts with several roles, and Security's mail (alarm notices and guard report PDFs made
 up in the real ones' shapes, the .msg and .eml files they come in, unread until opened, by site,
-and the mailbox check against a stand-in for Microsoft Graph), and themes (a theme file applies only to those who chose it, one that
+and the mailbox check against a stand-in for Microsoft Graph), lease notices (a lease's notice date, the mail the app sends against a stand-in
+for Microsoft Graph, the two emails going once each for a term and stopping when notice is recorded, the Contracts role), and themes (a theme file applies only to those who chose it, one that
 styles anything else is left out, and each person's choice is kept beside light or dark). Equipment Checkout's own tests run its directory mode against this app.
 
 ## Not yet tried
@@ -1195,6 +1231,9 @@ styles anything else is left out, and each person's choice is kept beside light 
 - Reading Security's mailbox through Microsoft Graph against a real tenant (only a stand-in),
   with the Mail.Read permission and the application access policy; and guard reports or alarm
   notices in layouts other than the two examples they were built from
+- Sending mail through Microsoft Graph against a real tenant (only a stand-in), with the
+  Mail.Send permission and the application access policy; so no lease notice has yet
+  reached a real inbox
 - Passkeys on a real device
 - The kiosk on a real iPad (only a desktop browser at iPad sizes): the on-screen keyboard,
   Home Screen mode, Guided Access

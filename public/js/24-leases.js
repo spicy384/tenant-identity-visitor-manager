@@ -1,7 +1,8 @@
 // 24-leases.js: Facilities > Leases (each company's agreements for offices: dates, rent,
 // deposit) and Facilities > Charges (billable items and hours logged against tenants, and the
 // price list they come from). Managers change leases; Managers and Finance log charges; both
-// pages are seen by anyone who sees facilities or the books.
+// pages are seen by anyone who sees facilities or the books. A lease with an end date has a
+// notice date; the notice its tenant gives is recorded by those who change leases, and Contracts.
 
 const LEASE_STATUS = {
   upcoming: { label: "Not started", cls: "muted" },
@@ -28,6 +29,54 @@ async function financeCompanies() {
 
 /** A lease's offices by name, with its share of any it doesn't have all of. */
 const leaseOfficeNames = (l) => l.offices.map((o) => (o.sharePct < 100 ? `${o.name} (${o.sharePct}%)` : o.name)).join(", ");
+
+const NOTICE_INTENT = { renew: "Renewing", leave: "Leaving" };
+
+/** Where a lease stands on notice, as a badge: nothing while its notice date is far off, or when it needs none. */
+function leaseNoticeBadge(l) {
+  const n = l.notice;
+  if (!n) return null;
+  if (n.state === "due") return h("span", { class: "badge warn", text: n.daysLeft === 0 ? "Notice due today" : `Notice due ${dateText(n.deadline)}` });
+  if (n.state === "past") return h("span", { class: "badge bad", text: "Notice overdue" });
+  if (n.state === "received") return h("span", { class: "badge muted", text: NOTICE_INTENT[n.received.intent] || "Notice given" });
+  return null;
+}
+
+/** A lease's notice in words, for its page. */
+function leaseNoticeText(lease) {
+  const n = lease.notice;
+  if (!lease.endDate) return null;
+  if (!n) return "None needed";
+  const period = `By ${dateText(n.deadline)} (${n.days} ${n.days === 1 ? "day" : "days"} before the end${n.usual ? ", the usual period" : ""})`;
+  const standing = n.received
+    ? `${NOTICE_INTENT[n.received.intent] || "Notice given"}: they said so on ${dateText(n.received.date)}${n.received.by ? `, recorded by ${n.received.by}` : ""}`
+    : n.state === "past" ? `${-n.daysLeft} ${n.daysLeft === -1 ? "day" : "days"} overdue, none recorded`
+      : n.state === "due" ? (n.daysLeft === 0 ? "due today, none recorded yet" : `due in ${n.daysLeft} ${n.daysLeft === 1 ? "day" : "days"}, none recorded yet`)
+        : "none recorded";
+  return `${period}; ${standing}`;
+}
+
+/** Records (or changes, or takes back) the notice a tenant gave on a lease. Resolves true when something changed. */
+async function recordLeaseNotice(lease) {
+  const got = lease.notice.received;
+  const result = await formDialog({
+    title: `${lease.companyName}'s notice`,
+    intro: h("p", { class: "muted full-row", text: `Their notice date is ${dateText(lease.notice.deadline)}. Record what they told you, and when; the reminders about this lease stop.` }),
+    fields: [
+      { name: "date", label: "The day they gave notice", type: "date", required: true, value: got?.date || localToday(), max: localToday(), half: true },
+      { name: "intent", label: "They are", type: "select", value: got?.intent || "", half: true, options: [{ value: "", label: "Not said yet which" }, { value: "renew", label: "Renewing" }, { value: "leave", label: "Leaving" }] }
+    ],
+    extraActions: got ? [{ label: "Take it back", kind: "danger", onClick: async () => {
+      await api(`/api/leases/${lease.id}/notice`, { method: "DELETE" });
+      return "cleared";
+    } }] : [],
+    submitLabel: got ? "Save" : "Record notice",
+    onSubmit: async (v) => (await api(`/api/leases/${lease.id}/notice`, { method: "PUT", body: { date: v.date, intent: v.intent || null } })).ok
+  });
+  if (result === "cleared") toast("Notice taken back.");
+  else if (result) toast("Notice recorded.");
+  return Boolean(result);
+}
 
 const rentText = (l) => (l.currentMonthly === null ? (l.rentMode === "fixed" ? "No rent set" : "Office size or rate missing") : `${fmtMoney(l.currentMonthly)}/month`);
 
@@ -73,7 +122,7 @@ async function loadLeases() {
       h("td", { class: "nowrap small-text", text: l.endDate ? dateText(l.endDate) : "Runs on" }),
       h("td", { class: "nowrap", text: rentText(l) }),
       h("td", { class: "nowrap small-text", text: l.deposit ? fmtMoney(l.deposit) : "" }),
-      h("td", {}, h("span", { class: `badge ${LEASE_STATUS[l.status].cls}`, text: LEASE_STATUS[l.status].label })));
+      h("td", {}, h("span", { class: `badge ${LEASE_STATUS[l.status].cls}`, text: LEASE_STATUS[l.status].label }), " ", leaseNoticeBadge(l)));
     row.addEventListener("click", () => { location.hash = `#lease/${l.id}`; });
     return row;
   }));
@@ -102,12 +151,14 @@ async function openLease(id, onChange = () => {}) {
     : "From the rates: each office's size times its rate (or its fixed monthly rent)";
   const asOfWord = lease.status === "upcoming" ? "when it starts" : lease.status === "ended" ? null : "now";
   const body = h("div", { class: "detail" },
-    h("p", {}, h("span", { class: `badge ${LEASE_STATUS[lease.status].cls}`, text: LEASE_STATUS[lease.status].label })),
+    h("p", {}, h("span", { class: `badge ${LEASE_STATUS[lease.status].cls}`, text: LEASE_STATUS[lease.status].label }), " ", leaseNoticeBadge(lease)),
     h("dl", { class: "facts inline-facts" },
       fact("Company", lease.companyId ? h("a", { href: `#company/${lease.companyId}`, text: lease.companyName }) : lease.companyName),
       fact("Reference", lease.reference),
       fact("Term", `${dateText(lease.startDate)} to ${lease.endDate ? dateText(lease.endDate) : "no end date (month to month)"}`),
       fact("Commences", lease.commencementSet ? dateText(lease.commencementDate) : null),
+      fact("Notice", leaseNoticeText(lease)),
+      fact("Reminders sent", lease.notice?.sent.length ? lease.notice.sent.map((s) => `${s.kind === "after" ? "overdue" : "due"}, ${fmtDateTime(s.at)}`).join("; ") : null),
       fact("Rent", `${rentBasis}${lease.escalationPct ? `, up ${lease.escalationPct}% each year from ${lease.commencementSet ? "its commencement" : "its start"} (${dateText(lease.commencementDate)})` : ""}`),
       fact(asOfWord ? `Rent ${asOfWord}` : "Last rent", h("span", {}, h("strong", { text: rentText(lease) }), lease.currentYearly === null ? "" : ` (${fmtMoney(lease.currentYearly)} a year)`, raised ? ` after ${lease.increases} yearly ${lease.increases === 1 ? "increase" : "increases"}` : "")),
       fact(asOfWord ? `Rate ${asOfWord}` : "Last rate", lease.currentRate === null ? null : `${fmtRate(lease.currentRate)} a month`),
@@ -150,7 +201,9 @@ async function openLease(id, onChange = () => {}) {
   let leaseDialog = null;
   const actions = [];
   if (canEditFacilities() && !lease.invoiced.length) actions.push({ label: "Delete", kind: "danger", value: "delete", more: true });
-  actions.push({ label: "Close", kind: canEditFacilities() ? "secondary" : "primary", value: null });
+  const takesNotice = canRecordNotice() && lease.notice && lease.notice.state !== "over";
+  actions.push({ label: "Close", kind: canEditFacilities() || takesNotice ? "secondary" : "primary", value: null });
+  if (takesNotice) actions.push({ label: lease.notice.received ? "Change notice" : "Record notice", kind: canEditFacilities() ? "secondary" : "primary", value: "notice" });
   if (canEditFacilities()) actions.push({ label: "Edit", kind: "primary", value: "edit" });
   const result = await openDialog({ title: `${lease.companyName}${lease.reference ? `: lease ${lease.reference}` : "'s lease"}`, body, wide: true, actions, onOpen: (d) => { leaseDialog = d; } });
   try {
@@ -163,6 +216,13 @@ async function openLease(id, onChange = () => {}) {
       if (await confirmDialog(`Remove ${d.name} from this lease? Its file is deleted.`, { danger: true, confirmLabel: "Remove" })) {
         await api(`/api/lease-documents/${d.id}`, { method: "DELETE" });
         toast("Document removed.");
+        onChange();
+      }
+      return openLease(id, onChange);
+    }
+    if (result === "notice") {
+      if (await recordLeaseNotice(lease)) {
+        loadLeases();
         onChange();
       }
       return openLease(id, onChange);
@@ -460,6 +520,7 @@ async function editLease(lease, { companyId = null } = {}) {
         showRent(inputs);
       } },
       { name: "endDate", label: "Ends (its last day)", type: "date", value: end, half: true, hint: "Leave empty for month to month.", onChange: (input) => { end = input.value; reloadOffices(); } },
+      { name: "noticeDays", label: "Notice period (days before the end)", type: "number", value: lease?.noticeDays ?? "", half: true, step: 1, min: 0, max: 730, placeholder: "The usual period", hint: "How long before the end the tenant must say whether they are staying. Empty: the usual period (Settings > Lease notices). 0: none." },
       { node: picker.node },
       { name: "rentMode", label: "Rent", type: "select", value: lease?.rentMode || "rates", half: true, options: [{ value: "rates", label: "From the rates (size × rate)" }, { value: "fixed", label: "A fixed amount a month" }], onChange: (input, inputs, dlg) => {
         fixedOnly(inputs, input.value);
@@ -482,7 +543,7 @@ async function editLease(lease, { companyId = null } = {}) {
     submitLabel: lease ? "Save" : "Add lease",
     onSubmit: async (v) => {
       const body = {
-        companyId: Number(v.companyId), reference: v.reference, startDate: v.startDate, commencementDate: v.commencementDate || null, endDate: v.endDate || null, officeIds: picker.value(), officeShares: picker.shares(), officeRents: v.rentMode === "fixed" ? [] : picker.rents(),
+        companyId: Number(v.companyId), reference: v.reference, startDate: v.startDate, commencementDate: v.commencementDate || null, endDate: v.endDate || null, noticeDays: v.noticeDays === "" ? null : v.noticeDays, officeIds: picker.value(), officeShares: picker.shares(), officeRents: v.rentMode === "fixed" ? [] : picker.rents(),
         rentMode: v.rentMode, monthlyRent: v.rentMode === "fixed" ? v.monthlyRent : null, classRates: v.rentMode === "fixed" ? {} : Object.fromEntries([...rateInputs].map(([key, input]) => [key, input.value])), escalationPct: v.escalationPct, deposit: v.deposit, notes: v.notes
       };
       return (lease ? await api(`/api/leases/${lease.id}`, { method: "PUT", body }) : await api("/api/leases", { method: "POST", body })).lease;
@@ -506,7 +567,7 @@ function companyLeasesPanel(company) {
       h("td", { class: "nowrap small-text", text: `${dateText(l.startDate)} – ${l.endDate ? dateText(l.endDate) : "runs on"}` }),
       h("td", { class: "nowrap", text: rentText(l) }),
       h("td", { class: "small-text", text: l.documents.length ? `${l.documents.length} ${l.documents.length === 1 ? "document" : "documents"}` : "None" }),
-      h("td", {}, h("span", { class: `badge ${LEASE_STATUS[l.status].cls}`, text: LEASE_STATUS[l.status].label }))));
+      h("td", {}, h("span", { class: `badge ${LEASE_STATUS[l.status].cls}`, text: LEASE_STATUS[l.status].label }), " ", leaseNoticeBadge(l))));
     panel.replaceChildren(
       h("div", { class: "panel-head" },
         h("h3", { text: "Leases" }),

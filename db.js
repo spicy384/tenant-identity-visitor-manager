@@ -726,6 +726,18 @@ CREATE TRIGGER IF NOT EXISTS lease_documents_file AFTER DELETE ON lease_document
   DELETE FROM stored_files WHERE id = OLD.file_id;
 END;
 
+-- The notice emails sent about a lease (lease-notices.js): one of each kind (before: the notice
+-- date is coming; after: it has passed) for a term, the term being the end date it was sent for,
+-- so a renewed lease is written about again.
+CREATE TABLE IF NOT EXISTS lease_notices_sent (
+  lease_id INTEGER NOT NULL REFERENCES leases(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL,
+  end_date TEXT NOT NULL,
+  sent_at INTEGER NOT NULL,
+  recipients INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (lease_id, kind, end_date)
+);
+
 -- A company's certificates of insurance (insurance.js): the insurer, when the cover starts and
 -- runs out (expires_on: the earliest policy on the certificate, its last day), what it covers,
 -- and a copy of the certificate.
@@ -867,6 +879,15 @@ const ADDED_COLUMNS = [
   ["roles", "fields", "INTEGER NOT NULL DEFAULT 0"],
   // Roles that read Security's alarms and guard reports (Security always does).
   ["roles", "alarms", "INTEGER NOT NULL DEFAULT 0"],
+  // Roles that do Contracts' work: record a tenant's notice on a lease (the Contracts role always does).
+  ["roles", "contracts", "INTEGER NOT NULL DEFAULT 0"],
+  // How many days before a lease's end its tenant must say whether they are staying (null: the
+  // usual number, from Settings > Lease notices; 0: none), and the notice they gave for this term.
+  ["leases", "notice_days", "INTEGER"],
+  ["leases", "notice_date", "TEXT"],
+  ["leases", "notice_intent", "TEXT"],
+  ["leases", "notice_by", "TEXT"],
+  ["leases", "notice_at", "INTEGER"],
   // A room's type and, when classified, its subcategory.
   ["offices", "room_type_id", "INTEGER REFERENCES room_types(id)"],
   ["offices", "class_id", "INTEGER REFERENCES room_classes(id)"],

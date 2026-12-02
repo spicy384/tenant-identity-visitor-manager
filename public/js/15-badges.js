@@ -696,7 +696,7 @@ function badgeSection(kind, holderId, { onChange = null, showCurrent = true } = 
             }
           } })))));
       } else {
-        parts.push(h("p", { class: "muted small-text", text: kind === "visitor" ? "No visitor badge at their clearance level is free (uncleared ones, until Security validates their clearance)." : `No badge is free that they may hold${kind === "person" ? " (personnel badges are for building staff, tenant badges for everyone else, and a cleared badge needs a clearance that covers it)" : " (a cleared badge needs a clearance that covers it)"}.` }));
+        parts.push(h("p", { class: "muted small-text", text: kind === "visitor" ? "No visitor badge weighted as their clearance is free (uncleared ones, until Security validates their clearance)." : `No badge is free that they may hold${kind === "person" ? " (personnel badges are for building staff, tenant badges for everyone else, and a cleared badge needs a clearance that covers it)" : " (a cleared badge needs a clearance that covers it)"}.` }));
       }
     }
     // Forgot their badge today: one lent for the day (a visitor badge, or a temporary one), standing in for theirs.
@@ -741,7 +741,7 @@ async function settingsBadges(body) {
     await badgeImagesPanel(info.levels),
     h("div", { class: "panel" },
       h("div", { class: "panel-head" }, h("h3", { text: "Clearance levels" }), h("button", { type: "button", class: "primary small", text: "Add level", onclick: () => editLevel(null).then((x) => x && changed()) })),
-      h("p", { class: "muted", text: "Higher in the order covers everything below it: someone at TS//SCI FSP may hold a TS//SCI CI badge, not the other way round. Uncleared is built in, below them all: its badges can go to anyone of the right type. People and visitors carry a level, with when it was granted, set only by the Security role when it validates one; an unvalidated clearance counts as none. A clearance has no expiry date: it stands until Security debriefs its holder." }),
+      h("p", { class: "muted", text: "Higher in the order covers everything below it: someone at TS//SCI FSP may hold a TS//SCI CI badge, not the other way round. Levels given the same order stand in for each other: a visitor at one is offered the badges at any of them. Uncleared is built in, below them all: its badges can go to anyone of the right type. People and visitors carry a level, with when it was granted, set only by the Security role when it validates one; an unvalidated clearance counts as none. A clearance has no expiry date: it stands until Security debriefs its holder." }),
       h("div", { class: "table-wrap" }, h("table", { class: "table compact" },
         h("thead", {}, h("tr", {}, ["Level", "Order", "Used by", ""].map((t) => h("th", { text: t })))),
         h("tbody", {}, h("tr", {},
@@ -812,7 +812,7 @@ function editLevel(level) {
     title: level ? `Edit ${level.name}` : "Add clearance level",
     fields: [
       { name: "name", label: "Name", required: true, value: level?.name, half: true },
-      { name: "rank", label: "Order (higher covers lower)", type: "number", half: true, value: level?.rank ?? "", placeholder: "After the highest" }
+      { name: "rank", label: "Order (higher covers lower)", type: "number", half: true, value: level?.rank ?? "", placeholder: "After the highest", hint: "Levels with the same number are weighted the same: a badge at one can go to someone at another." }
     ],
     onSubmit: async (v) => (level
       ? await api(`/api/clearance/levels/${level.id}`, { method: "PUT", body: { name: v.name, rank: v.rank === "" ? undefined : Number(v.rank) } })

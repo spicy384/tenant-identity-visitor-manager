@@ -68,6 +68,8 @@ const canSeeClearances = () => Boolean(state.config?.access?.clearances);
 const canReadFacilities = () => ["read", "edit"].includes(state.config?.access?.facilities);
 /** Draws floors and offices, assigns them and sets rates. */
 const canEditFacilities = () => state.config?.access?.facilities === "edit";
+/** Records the notice a tenant gives on a lease: those who change leases, and Contracts. */
+const canRecordNotice = () => Boolean(state.config?.access?.recordNotice);
 /** Sees invoices, payments and balances (Settings > Roles). */
 const canReadFinance = () => ["read", "edit"].includes(state.config?.access?.finance);
 /** Makes and issues invoices, records payments, keeps the billing settings and QuickBooks (Finance). */

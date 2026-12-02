@@ -25,6 +25,9 @@ const { createEvents } = require("./events");
 const { createSecurityReports } = require("./security-reports");
 const { createSecurityMailbox } = require("./security-mailbox");
 const { createSecurityMailRoutes } = require("./security-mail-routes");
+const { createMailer } = require("./mailer");
+const { createLeaseNotices } = require("./lease-notices");
+const { createNoticeRoutes } = require("./notice-routes");
 const { createBadgeRoutes } = require("./badge-routes");
 const { createFacilities } = require("./facilities");
 const { createFacilityRoutes } = require("./facility-routes");
@@ -266,6 +269,9 @@ const entra = createEntra({ store, roles: () => access.listRoles({ kind: "user" 
 // Security's mail: alarm notices and guard reports, from the shared mailbox or dropped in.
 const securityReports = createSecurityReports({ db });
 const securityMailbox = createSecurityMailbox({ store, reports: securityReports, token: () => entra.appToken(), graphBase: () => entra.graphBase() });
+// Mail the app sends (its notices to staff), and the lease notices that go by it.
+const mailer = createMailer({ store, token: () => entra.appToken(), graphBase: () => entra.graphBase() });
+const leaseNotices = createLeaseNotices({ store, leases, directory, mailer, appUrl: APP_URL });
 // The name in the header, on the sign-in page and in the browser's tab, the line under it
 // (shown when no one site is chosen), and a logo in place of the standard mark. Settings >
 // General (branding.js).
@@ -393,7 +399,7 @@ app.get("/api/config", (req, res) => {
   const ctx = req.ctx;
   res.json({
     version: pkg.version,
-    access: { role: ctx.role?.id || null, roles: ctx.roles.map((r) => r.id), roleName: ctx.roles.map((r) => r.name).join(", ") || null, isAdmin: ctx.isAdmin, directory: ctx.directory, visitors: ctx.visitors, badges: ctx.badges, clearances: access.canSeeClearances(ctx), facilities: ctx.facilities, finance: ctx.finance, fieldEntities: access.fieldEntitiesFor(ctx), alarms: access.canReadAlarms(ctx), correctVisits: access.canCorrectVisits(ctx), sitesLimited: Boolean(ctx.sites) },
+    access: { role: ctx.role?.id || null, roles: ctx.roles.map((r) => r.id), roleName: ctx.roles.map((r) => r.name).join(", ") || null, isAdmin: ctx.isAdmin, directory: ctx.directory, visitors: ctx.visitors, badges: ctx.badges, clearances: access.canSeeClearances(ctx), facilities: ctx.facilities, finance: ctx.finance, fieldEntities: access.fieldEntitiesFor(ctx), alarms: access.canReadAlarms(ctx), contracts: access.canDoContracts(ctx), recordNotice: access.canRecordNotice(ctx), correctVisits: access.canCorrectVisits(ctx), sitesLimited: Boolean(ctx.sites) },
     branding: branding(),
     visits: access.canReadVisitors(ctx) ? { here: visitors.hereNow(ctx.sites), review: visitors.reviewCount(ctx.sites), expected: events.expectedCount(ctx.sites), badgesLeft: access.canReadBadges(ctx) ? badges.leftCount(ctx.sites) : 0, tempOverdue: access.canReadBadges(ctx) ? badges.overdueCount(ctx.sites) : 0 } : null,
     // Level names only for roles that see them; the rest see badge template images.
@@ -1397,13 +1403,13 @@ app.get("/api/roles", admin, (req, res) => {
 
 app.post("/api/roles", admin, (req, res) => {
   const role = access.createRole(req.body || {});
-  auditFrom(req, "role.add", role.name, `directory ${role.directory}, visitors ${role.visitors}, badges ${role.badges}, facilities ${role.facilities}, finance ${role.finance}${role.clearances ? ", sees clearance levels" : ""}${role.fields ? ", manages custom fields" : ""}${role.alarms ? ", reads alarms and guard reports" : ""}; fields copied from ${req.body?.copyFrom || "viewer"}`);
+  auditFrom(req, "role.add", role.name, `directory ${role.directory}, visitors ${role.visitors}, badges ${role.badges}, facilities ${role.facilities}, finance ${role.finance}${role.clearances ? ", sees clearance levels" : ""}${role.fields ? ", manages custom fields" : ""}${role.alarms ? ", reads alarms and guard reports" : ""}${role.contracts ? ", does Contracts' work" : ""}; fields copied from ${req.body?.copyFrom || "viewer"}`);
   res.json({ ok: true, role });
 });
 
 app.put("/api/roles/:id", admin, (req, res) => {
   const role = access.updateRole(String(req.params.id), req.body || {});
-  auditFrom(req, "role.update", role.name, `directory ${role.directory}, visitors ${role.visitors}, badges ${role.badges}, facilities ${role.facilities}, finance ${role.finance}${role.clearances ? ", sees clearance levels" : ""}${role.fields ? ", manages custom fields" : ""}${role.alarms ? ", reads alarms and guard reports" : ""}`);
+  auditFrom(req, "role.update", role.name, `directory ${role.directory}, visitors ${role.visitors}, badges ${role.badges}, facilities ${role.facilities}, finance ${role.finance}${role.clearances ? ", sees clearance levels" : ""}${role.fields ? ", manages custom fields" : ""}${role.alarms ? ", reads alarms and guard reports" : ""}${role.contracts ? ", does Contracts' work" : ""}`);
   res.json({ ok: true, role });
 });
 
@@ -1692,6 +1698,9 @@ app.use(createSecurityMailRoutes({ access, reports: securityReports, mailbox: se
   // The app registration the mailbox is read with: its client ID for the setup steps, and whether it is set up.
   appInfo: () => { const c = entra.config(); return { clientId: c.clientId || null, ready: Boolean(c.tenantId && c.clientId && (c.clientSecret || entra.activeCertificate())) }; } }));
 
+app.use(createNoticeRoutes({ mailer, notices: leaseNotices, admin, auditFrom,
+  appInfo: () => { const c = entra.config(); return { clientId: c.clientId || null, ready: Boolean(c.tenantId && c.clientId && (c.clientSecret || entra.activeCertificate())) }; } }));
+
 app.use("/api", (req, res) => {
   res.status(404).json({ error: "Not found." });
 });
@@ -1754,6 +1763,8 @@ if (require.main === module) {
     clock.start();
     logRetention.start();
     securityMailbox.start();
+    leaseNotices.start();
+    console.log(`Outgoing mail: ${mailer.ready() ? `on, from ${mailer.settings().from}` : "off"}; lease notices: ${leaseNotices.settings().enabled ? "on" : "off"}`);
     const mail = securityMailbox.settings();
     console.log(`Security mail: ${mail.enabled && mail.mailbox ? `checking ${mail.mailbox} every ${mail.pollMinutes} min` : "mailbox off (files can still be dropped in)"}`);
     console.log(`Entra ID sign-in: ${entra.isReady() ? `on (tenant ${entra.config().tenantId}, ${entra.config().credential === "certificate" ? "certificate" : "client secret"}${entra.config().source === "env" ? ", from environment" : ""})` : "off"}`);

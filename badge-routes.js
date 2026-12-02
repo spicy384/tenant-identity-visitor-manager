@@ -402,21 +402,22 @@ function createBadgeRoutes({ access, badges, allotments, clearance, templates, e
    * The image of the badge to hand over, shown large to whoever gives badges out. A visitor
    * gets the visitor badge of their own kind, whatever is free: the uncleared one while their
    * clearance doesn't count (none on record, not validated by Security, due a re-check, or
-   * expired), else the one at the level Security validated. A person gets the highest badge on
+   * expired), else the one at the level Security validated (with no image set for that level,
+   * the highest one on offer, which is weighted the same). A person gets the highest badge on
    * offer they may hold (uncleared ones rank lowest). A blocked visitor gets none.
    * { ref (null when no image is set for that kind), uncleared, kind (what they get, in words
-   * the page captions it with: null for none, else { cleared, level: its name, levelId }) }.
+   * the page captions it with: null for none, else { cleared, level: its name, levelId, rank }) }.
    */
   function suggestedFor(kind, id, available) {
     const h = kind === "visitor" ? badges.holder(kind, id) : null;
     // A blocked visitor gets no badge at all.
     if (h?.blocked) return { ref: null, uncleared: false, kind: null };
     const own = h ? clearance.effectiveLevel(h) : null;
-    if (h && !own) return { ref: templates.refFor("visitor", null), uncleared: true, kind: { cleared: false, level: null, levelId: null } };
+    if (h && !own) return { ref: templates.refFor("visitor", null), uncleared: true, kind: { cleared: false, level: null, levelId: null, rank: null } };
     const rank = new Map(clearance.levels().map((l) => [l.id, l.rank]));
     const best = available.reduce((top, b) => (!top || (rank.get(b.clearanceLevelId) ?? -1) > (rank.get(top.clearanceLevelId) ?? -1) ? b : top), null);
     // A visitor: the badge at their own level, even with none of them free.
-    if (h) return { ref: templates.refFor("visitor", own.id) ?? (best ? templates.refFor(best.type, best.clearanceLevelId) : null), uncleared: false, kind: { cleared: true, level: own.name, levelId: own.id } };
+    if (h) return { ref: templates.refFor("visitor", own.id) ?? (best ? templates.refFor(best.type, best.clearanceLevelId) : null), uncleared: false, kind: { cleared: true, level: own.name, levelId: own.id, rank: own.rank } };
     return { ref: best ? templates.refFor(best.type, best.clearanceLevelId) : null, uncleared: false, kind: null };
   }
 
@@ -472,13 +473,14 @@ function createBadgeRoutes({ access, badges, allotments, clearance, templates, e
     const holding = badges.forHolder("visitor", visitor.id).filter((a) => !a.returnedAt).map((a) => ({ id: a.badgeId, number: a.badgeNumber, label: a.badgeLabel }));
     const available = badges.availableFor("visitor", visitor.id, { sites: req.ctx.sites }).filter((x) => validAtSite(x, visit.siteId));
     const best = suggestedFor("visitor", visitor.id, available);
-    // The rest of their kind: the visitor badges at their own level (not the temporary stock, which is for people).
+    // The rest of their kind: the visitor badges weighted as their own clearance, whichever level
+    // of that weighting each is at (not the temporary stock, which is for people).
     const free = new Set(available.map((b) => b.id));
     const whyNot = (b) => (b.holder ? (b.holder.kind === "visitor" && b.holder.id === visitor.id ? "They have it" : `With ${b.holder.name}`)
       : b.status !== "active" ? b.status.replace(/^./, (c) => c.toUpperCase())
         : b.expired ? `Expired ${b.expiresOn}` : "Not available");
     const unavailable = best.kind
-      ? badges.list({ type: "visitor", levelId: best.kind.levelId ?? "none", siteId: visit.siteId, sites: req.ctx.sites, temporary: false, limit: 5000 }).badges
+      ? badges.list({ type: "visitor", ...(best.kind.cleared ? { levelRank: best.kind.rank } : { levelId: "none" }), siteId: visit.siteId, sites: req.ctx.sites, temporary: false, limit: 5000 }).badges
         .filter((b) => !free.has(b.id)).map((b) => ({ ...short(b), unavailable: whyNot(b) }))
       : [];
     res.json({

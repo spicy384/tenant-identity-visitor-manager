@@ -289,6 +289,20 @@ const DASHBOARD_MODULES = {
       })), "No lease ends in the next 90 days.", { more: "#leases" }) };
     }
   },
+  leaseNotices: {
+    title: "Lease notices due",
+    description: "Leases whose tenant must soon say whether they are staying, or hasn't by the notice date.",
+    href: "#leases",
+    async load() {
+      const { leases } = await api("/api/leases/notices");
+      return { count: leases.length, attention: leases.some((l) => l.notice.state === "past"), body: dashList(leases.map((l) => dashRow({
+        href: `#lease/${l.id}`,
+        main: l.companyName,
+        sub: [l.reference, `ends ${dateText(l.endDate)}`].filter(Boolean).join(" · "),
+        right: leaseNoticeBadge(l)
+      })), "No tenant's notice is due.", { more: "#leases" }) };
+    }
+  },
   insurance: {
     title: "Insurance to renew",
     description: "Tenants with an office whose certificate of insurance has expired, expires within 30 days, or isn't on file.",
