@@ -1032,7 +1032,9 @@ const ADDED_COLUMNS = [
   // The site a visitor was added for at the desk: staff there can find them, whoever they're visiting.
   ["visitors", "added_site_id", "INTEGER REFERENCES sites(id) ON DELETE SET NULL"],
   // A price list item the app itself acts on: tenant_badge adds badges to the company charged.
-  ["charge_items", "kind", "TEXT"]
+  ["charge_items", "kind", "TEXT"],
+  // A company's own color on a plan colored by tenant (#rrggbb); empty: one is given out (tenant-colors.js).
+  ["companies", "plan_color", "TEXT"]
 ];
 
 /**

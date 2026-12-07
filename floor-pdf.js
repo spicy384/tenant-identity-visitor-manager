@@ -11,6 +11,10 @@
  *
  * Written with the pieces of the MOD's PDF (mod-pdf.js): the same two faces every PDF reader
  * has, text in Windows Latin 1 (anything else shows as "?").
+ *
+ * The layout is worked out once, as a scene (floorScene: what goes where on the page). The PDF
+ * is written from it here; for a PNG the browser is sent the scene and draws it
+ * (22-facilities.js), so a PNG shows what the PDF does.
  */
 const { readImage, wrap, widthOf, widthOfCodes, codesOf, pdfString, pdfWriter, num } = require("./mod-pdf");
 const { tenantColors } = require("./tenant-colors");
@@ -38,6 +42,11 @@ const STATUS = {
 };
 const INK = "#0f172a";
 const SOFT = "#334155";
+// How strongly a room is tinted (more when colored by tenant: many colors side by side), and the white around its words.
+const TINT = 0.24;
+const DEEP = 0.36;
+const HALO = 0.9;
+const HALO_WIDTH = 0.3;
 const REGULAR = "Helvetica";
 const BOLD = "Helvetica-Bold";
 
@@ -205,18 +214,28 @@ function cut(text, font, size, width) {
   return `${out.trimEnd()}...`;
 }
 
-/**
- * A floor's layout as a PDF. { floor ({ name, siteName }), plan ({ type, data }: its picture),
- * offices (as facilities.listOffices gives them), kinds (room types and classifications, for
- * the colors), colorBy ("status", "type", "classification", "tenant" or "none"), paper (a key of
- * PAPERS), roomNames (false leaves the rooms' own names off), asOf (the day it shows,
- * YYYY-MM-DD), at (when it is made) }. Returns the file's bytes.
- */
-function buildFloorPdf({ floor, plan, offices = [], kinds = null, colorBy = "status", paper = "letter", roomNames = true, asOf = null, at = Date.now() }) {
-  if (!plan?.data) throw fail(400, "Upload the floor's plan first: the layout is drawn on it.");
+function checkChoices(paper, colorBy) {
   if (!PAPERS[paper]) throw fail(400, "Choose the paper: Letter, Tabloid or Large format.");
   if (!COLOR_BY.includes(colorBy)) throw fail(400, "Rooms are colored by availability, room type, classification or tenant, or not at all.");
-  const image = readImage(plan, "floor plan");
+}
+
+/**
+ * A floor's layout as a scene: what is drawn and where, in points from the page's top left
+ * (x across, y down). The PDF is written from it (buildFloorPdf) and the browser draws the
+ * PNG from it (GET /api/floors/:id/layout.json), so the two are one layout.
+ * { floor ({ name, siteName }), size ({ width, height }: the plan's picture, in pixels),
+ * offices (as facilities.listOffices gives them), kinds (room types and classifications, for
+ * the colors), colorBy ("status", "type", "classification", "tenant" or "none"), paper (a key
+ * of PAPERS), roomNames (false leaves the rooms' own names off), asOf (the day it shows) }.
+ * Returns { width, height (the page), plan: { x, y, width, height } (where the picture goes),
+ * frame: { color, line }, rooms: [{ points, fill (null: an outline only), alpha, stroke, line }],
+ * words: [{ text, x (its middle), y (its baseline), size, bold, color, width }] (over the
+ * rooms, with white around each letter), swatches: [{ x, y, size, color, alpha (0: an outline
+ * only), line }] and texts: [{ text, x (its left), y (its baseline), size, bold, color, width }] }.
+ */
+function floorScene({ floor, size, offices = [], kinds = null, colorBy = "status", paper = "letter", roomNames = true, asOf = null }) {
+  if (!(size?.width > 0 && size?.height > 0)) throw fail(400, "Upload the floor's plan first: the layout is drawn on it.");
+  checkChoices(paper, colorBy);
   const drawn = offices.filter((o) => Array.isArray(o.points) && o.points.length >= 3);
   const colors = coloring(drawn, colorBy, kinds, offices);
 
@@ -250,74 +269,104 @@ function buildFloorPdf({ floor, plan, offices = [], kinds = null, colorBy = "sta
     const inner = width - 2 * margin;
     const under = foot(inner);
     const room = height - 2 * margin - headHeight - under.height;
-    return { width, height, inner, under, scale: Math.min(inner / image.width, room / image.height) };
+    return { width, height, inner, under, scale: Math.min(inner / size.width, room / size.height) };
   });
   const page = laid[1].scale > laid[0].scale ? laid[1] : laid[0];
   if (!(page.scale > 0)) throw fail(400, "The floor plan can't be fitted on that paper.");
-  const W = image.width * page.scale;
-  const H = image.height * page.scale;
+  const W = size.width * page.scale;
+  const H = size.height * page.scale;
   const left = margin + (page.inner - W) / 2;
-  const top = page.height - margin - headHeight;
-  const bottom = top - H;
-  // From a share of the plan (x across, y down) to the page.
-  const px = (x) => num(left + x);
-  const py = (y) => num(top - y);
+  const top = margin + headHeight;
 
-  const out = ["0 g 0 G"];
-  const text = (words, font, size, x, y, color = INK) => out.push(`BT /${font === BOLD ? "F2" : "F1"} ${num(size)} Tf ${rgb(color)} rg ${num(x)} ${num(y)} Td ${pdfString(codesOf(words))} Tj ET`);
+  const texts = [];
+  const say = (text, x, y, at, { bold = false, color = INK } = {}) => texts.push({ text, x, y, size: at, bold, color, width: widthOf(text, bold ? BOLD : REGULAR, at) });
 
   // Above the plan: the floor, then its site and the day the layout is of.
-  text(cut(floor.name, BOLD, titleSize, page.inner), BOLD, titleSize, margin, page.height - margin - titleSize * 0.82);
+  say(cut(floor.name, BOLD, titleSize, page.inner), margin, margin + titleSize * 0.82, titleSize, { bold: true });
   const under = [floor.siteName, asOf ? `Tenants as of ${dayWords(asOf)}` : null].filter(Boolean).join("  ·  ");
-  text(cut(under, REGULAR, titleSize * 0.5, page.inner), REGULAR, titleSize * 0.5, margin, page.height - margin - titleSize * 1.55, SOFT);
-
-  // The plan, in a thin frame.
-  out.push(`q ${num(W)} 0 0 ${num(H)} ${num(left)} ${num(bottom)} cm /Plan Do Q`);
-  out.push(`q 0.58 0.64 0.72 RG ${num(short / 1800)} w ${num(left)} ${num(bottom)} ${num(W)} ${num(H)} re S Q`);
+  say(cut(under, REGULAR, titleSize * 0.5, page.inner), margin, margin + titleSize * 1.55, titleSize * 0.5, { color: SOFT });
 
   // The rooms: the larger first, so a room inside another is drawn over it.
   const rooms = drawn.map((o) => ({ o, pts: o.points.map(([x, y]) => [x * W, y * H]) }))
     .map((r) => ({ ...r, box: boxOf(r.pts) }))
     .sort((a, b) => (b.box.x1 - b.box.x0) * (b.box.y1 - b.box.y0) - (a.box.x1 - a.box.x0) * (a.box.y1 - a.box.y0));
   const line = short / 900;
-  const tint = colors.tint || "Tint";
-  for (const { o, pts } of rooms) {
-    const path = `${pts.map(([x, y], i) => `${px(x)} ${py(y)} ${i ? "l" : "m"}`).join(" ")} h`;
+  const alpha = colors.tint === "Deep" ? DEEP : TINT;
+  const shapes = rooms.map(({ o, pts }) => {
     const color = colors.of(o);
-    if (color) out.push(`q /${tint} gs ${rgb(color)} rg ${path} f Q`);
-    out.push(`q ${rgb(color || colors.bare || "#1e293b")} RG ${num(color ? line : line * 0.8)} w 1 j ${path} S Q`);
-  }
+    return { points: pts.map(([x, y]) => [left + x, top + y]), fill: color || null, alpha, stroke: color || colors.bare || "#1e293b", line: color ? line : line * 0.8 };
+  });
 
   // Their words, over every outline: white around each letter keeps them readable on the plan's own lines.
   const sizes = { max: short / 50, min: Math.max(2.4, short / 260) };
+  const words = [];
   for (const { o, pts } of rooms) {
     const parts = wordsOf(o, roomNames);
     if (!parts.length) continue;
     const block = placeWords(pts, parts, sizes);
     let y = block.y - block.height / 2;
     for (const l of block.lines) {
-      const show = `/${l.font === BOLD ? "F2" : "F1"} ${num(l.fs)} Tf ${px(block.x - l.width / 2)} ${py(y + (l.leading - l.fs) / 2 + l.fs * 0.78)} Td ${pdfString(codesOf(l.text))} Tj`;
-      out.push(`q /Halo gs 1 1 1 RG ${num(l.fs * 0.3)} w 1 j 1 J 1 Tr BT ${show} ET Q`);
-      out.push(`BT ${rgb(l.color)} rg ${show} ET`);
+      words.push({ text: l.text, x: left + block.x, y: top + y + (l.leading - l.fs) / 2 + l.fs * 0.78, size: l.fs, bold: l.font === BOLD, color: l.color, width: l.width });
       y += l.leading;
     }
   }
 
   // Under the plan: what the colors mean, and anyone with a room that isn't drawn.
-  let y = bottom - noteSize * 0.9 - noteSize;
+  const swatches = [];
+  let y = top + H + noteSize * 1.9;
   for (const row of page.under.keyRows) {
     for (const item of row) {
       const x = margin + item.x;
-      if (!item.hollow) out.push(`q /${tint} gs ${rgb(item.color)} rg ${num(x)} ${num(y - swatch * 0.12)} ${num(swatch)} ${num(swatch)} re f Q`);
-      out.push(`q ${rgb(item.color)} RG ${num(line)} w ${num(x)} ${num(y - swatch * 0.12)} ${num(swatch)} ${num(swatch)} re S Q`);
-      text(item.label, REGULAR, noteSize, x + swatch + noteSize * 0.45, y);
+      swatches.push({ x, y: y - swatch * 0.88, size: swatch, color: item.color, alpha: item.hollow ? 0 : alpha, line });
+      say(item.label, x + swatch + noteSize * 0.45, y, noteSize);
     }
-    y -= noteSize * 1.5;
+    y += noteSize * 1.5;
   }
   for (const note of page.under.notes) {
-    text(note, REGULAR, noteSize, margin, y, SOFT);
-    y -= noteSize * 1.5;
+    say(note, margin, y, noteSize, { color: SOFT });
+    y += noteSize * 1.5;
   }
+
+  return { width: page.width, height: page.height, plan: { x: left, y: top, width: W, height: H }, frame: { color: "#94a3b8", line: short / 1800 }, rooms: shapes, words, swatches, texts };
+}
+
+/**
+ * A floor's layout as a PDF: floorScene's, with `plan` ({ type, data }: the floor's picture)
+ * in it as it was uploaded, and `at` (when it is made). Returns the file's bytes.
+ */
+function buildFloorPdf({ plan, at = Date.now(), ...rest }) {
+  if (!plan?.data) throw fail(400, "Upload the floor's plan first: the layout is drawn on it.");
+  checkChoices(rest.paper ?? "letter", rest.colorBy ?? "status");
+  const image = readImage(plan, "floor plan");
+  const scene = floorScene({ ...rest, size: image });
+  const { floor } = rest;
+
+  // A PDF's page is measured up from its bottom.
+  const Y = (y) => num(scene.height - y);
+  const tint = (alpha) => (alpha > (TINT + DEEP) / 2 ? "Deep" : "Tint");
+  const out = ["0 g 0 G"];
+
+  // The plan, in a thin frame.
+  const p = scene.plan;
+  out.push(`q ${num(p.width)} 0 0 ${num(p.height)} ${num(p.x)} ${Y(p.y + p.height)} cm /Plan Do Q`);
+  out.push(`q ${rgb(scene.frame.color)} RG ${num(scene.frame.line)} w ${num(p.x)} ${Y(p.y + p.height)} ${num(p.width)} ${num(p.height)} re S Q`);
+
+  for (const r of scene.rooms) {
+    const path = `${r.points.map(([x, y], i) => `${num(x)} ${Y(y)} ${i ? "l" : "m"}`).join(" ")} h`;
+    if (r.fill) out.push(`q /${tint(r.alpha)} gs ${rgb(r.fill)} rg ${path} f Q`);
+    out.push(`q ${rgb(r.stroke)} RG ${num(r.line)} w 1 j ${path} S Q`);
+  }
+  for (const w of scene.words) {
+    const show = `/${w.bold ? "F2" : "F1"} ${num(w.size)} Tf ${num(w.x - w.width / 2)} ${Y(w.y)} Td ${pdfString(codesOf(w.text))} Tj`;
+    out.push(`q /Halo gs 1 1 1 RG ${num(w.size * HALO_WIDTH)} w 1 j 1 J 1 Tr BT ${show} ET Q`);
+    out.push(`BT ${rgb(w.color)} rg ${show} ET`);
+  }
+  for (const s of scene.swatches) {
+    const box = `${num(s.x)} ${Y(s.y + s.size)} ${num(s.size)} ${num(s.size)} re`;
+    if (s.alpha) out.push(`q /${tint(s.alpha)} gs ${rgb(s.color)} rg ${box} f Q`);
+    out.push(`q ${rgb(s.color)} RG ${num(s.line)} w ${box} S Q`);
+  }
+  for (const t of scene.texts) out.push(`BT /${t.bold ? "F2" : "F1"} ${num(t.size)} Tf ${rgb(t.color)} rg ${num(t.x)} ${Y(t.y)} Td ${pdfString(codesOf(t.text))} Tj ET`);
 
   const pdf = pdfWriter();
   const catalog = pdf.reserve();
@@ -328,7 +377,7 @@ function buildFloorPdf({ floor, plan, offices = [], kinds = null, colorBy = "sta
   const mask = image.mask ? pdf.add(`/Type /XObject /Subtype /Image /Width ${image.width} /Height ${image.height} ${image.mask.dict}`, image.mask.data) : null;
   const picture = pdf.add(`/Type /XObject /Subtype /Image /Width ${image.width} /Height ${image.height} ${image.dict}${mask ? ` /SMask ${mask} 0 R` : ""}`, image.data);
   const contents = pdf.add("", Buffer.from(out.join("\n"), "latin1"));
-  const sheet = pdf.add(`<< /Type /Page /Parent ${tree} 0 R /MediaBox [0 0 ${num(page.width)} ${num(page.height)}] /Resources << /Font << /F1 ${f1} 0 R /F2 ${f2} 0 R >> /XObject << /Plan ${picture} 0 R >> /ExtGState << /Tint << /ca 0.24 >> /Deep << /ca 0.36 >> /Halo << /CA 0.9 >> >> >> /Contents ${contents} 0 R >>`);
+  const sheet = pdf.add(`<< /Type /Page /Parent ${tree} 0 R /MediaBox [0 0 ${num(scene.width)} ${num(scene.height)}] /Resources << /Font << /F1 ${f1} 0 R /F2 ${f2} 0 R >> /XObject << /Plan ${picture} 0 R >> /ExtGState << /Tint << /ca ${TINT} >> /Deep << /ca ${DEEP} >> /Halo << /CA ${HALO} >> >> >> /Contents ${contents} 0 R >>`);
   pdf.set(tree, `<< /Type /Pages /Kids [${sheet} 0 R] /Count 1 >>`);
   pdf.set(catalog, `<< /Type /Catalog /Pages ${tree} 0 R >>`);
   const d = new Date(at);
@@ -338,4 +387,4 @@ function buildFloorPdf({ floor, plan, offices = [], kinds = null, colorBy = "sta
   return pdf.finish(catalog, info);
 }
 
-module.exports = { buildFloorPdf, placeWords, rectInside, PAPERS, COLOR_BY };
+module.exports = { buildFloorPdf, floorScene, placeWords, rectInside, PAPERS, COLOR_BY, HALO, HALO_WIDTH };

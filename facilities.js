@@ -529,9 +529,10 @@ function createFacilities({ db, sites, directory, now = Date.now }) {
    * without one), its rooms with who has each today, the colors of room types and
    * classifications, and that day at its site.
    */
-  function layout(id, { scope = null } = {}) {
+  function layout(id, { scope = null, picture = true } = {}) {
     const floor = mustFloor(id, scope);
-    const r = raw.prepare("SELECT plan, plan_type FROM floors WHERE id = ?").get(floor.id);
+    // Without its picture (the PNG is drawn in the browser, which has it): the floor says its size.
+    const r = picture ? raw.prepare("SELECT plan, plan_type FROM floors WHERE id = ?").get(floor.id) : {};
     return { floor, plan: r.plan ? { type: r.plan_type, data: r.plan } : null, offices: listOffices({ scope, floorId: floor.id }), kinds: roomKinds(), asOf: todayAt(floor.siteId) };
   }
 
@@ -558,6 +559,8 @@ function createFacilities({ db, sites, directory, now = Date.now }) {
       companyId: r.company_id,
       // The company's name now; once it has been deleted, the name it had.
       companyName: r.live_name || r.company_name,
+      // The color chosen for it on a plan colored by tenant; null: one is given out.
+      companyColor: r.plan_color || null,
       startDate: r.start_date,
       endDate: r.end_date || null,
       notes: r.notes || null,
@@ -568,7 +571,7 @@ function createFacilities({ db, sites, directory, now = Date.now }) {
     };
   }
 
-  const ASSIGNMENT_SELECT = "SELECT a.*, c.name AS live_name FROM office_assignments a LEFT JOIN companies c ON c.id = a.company_id";
+  const ASSIGNMENT_SELECT = "SELECT a.*, c.name AS live_name, c.plan_color AS plan_color FROM office_assignments a LEFT JOIN companies c ON c.id = a.company_id";
 
   const assignmentsOf = (officeIds) => {
     if (!officeIds.length) return new Map();
@@ -1092,6 +1095,14 @@ function createFacilities({ db, sites, directory, now = Date.now }) {
     return existing;
   }
 
+  /** A company's color on the plans colored by tenant: #RRGGBB, or null (or "") for one given out. Returns it. */
+  function setCompanyColor(companyId, value) {
+    if (!directory.getCompany(companyId)) throw fail(404, "No such company.");
+    const color = value === null || value === undefined || value === "" ? null : colorInput(value);
+    raw.prepare("UPDATE companies SET plan_color = ? WHERE id = ?").run(color, companyId);
+    return color;
+  }
+
   function setUnclassifiedColor(value) {
     const color = colorInput(value);
     db.setSetting("facilities.unclassified_color", color);
@@ -1111,7 +1122,7 @@ function createFacilities({ db, sites, directory, now = Date.now }) {
     listOffices, getOffice, createOffice, updateOffice, removeOffice, updateMany, removeMany,
     getAssignment, assign, assignMany, updateAssignment, removeAssignment,
     forCompany, summary, heldBy,
-    roomKinds, createRoomType, updateRoomType, removeRoomType, createRoomClass, updateRoomClass, removeRoomClass, setUnclassifiedColor
+    roomKinds, createRoomType, updateRoomType, removeRoomType, createRoomClass, updateRoomClass, removeRoomClass, setUnclassifiedColor, setCompanyColor
   };
 }
 

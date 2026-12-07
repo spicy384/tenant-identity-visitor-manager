@@ -247,8 +247,8 @@ async function loadFloors() {
     h("label", { class: "inline-label" }, h("span", { text: "Floor" }), picker),
     h("div", { class: "inline-label" }, h("span", { class: "muted small-text", text: "Color by" }), colorSwitch),
     h("span", { class: "spacer" }),
-    h("button", { type: "button", class: "secondary", text: "Download PDF", disabled: !floor.planRef,
-      title: floor.planRef ? "The plan with each room's name and its tenants, to print or send" : "Upload a floor plan first", onclick: () => downloadLayout(floor) }),
+    h("button", { type: "button", class: "secondary", text: "Download", disabled: !floor.planRef,
+      title: floor.planRef ? "The plan with each room's name and its tenants, as a PDF or a PNG, to print or send" : "Upload a floor plan first", onclick: () => downloadLayout(floor) }),
     editor ? [
       h("button", { type: "button", class: facilitiesView.choosing ? "primary" : "secondary", text: facilitiesView.choosing ? "Done selecting" : "Select rooms",
         title: "Choose several rooms to change them together", onclick: () => setChoosing(!facilitiesView.choosing) }),
@@ -262,28 +262,135 @@ async function loadFloors() {
   if (facilitiesView.choosing) showChoice();
 }
 
-/** Asks how the floor's layout should be printed, then saves it as a PDF (floor-pdf.js on the server). */
+/**
+ * Asks how the floor's layout should be saved, then saves it: a PDF the server writes, or a
+ * PNG drawn here. Both come from the one layout (floor-pdf.js), so they show the same thing.
+ */
 async function downloadLayout(floor) {
-  const LAYOUT_KEY = "ivm-layout-paper";
+  const PAPER_KEY = "ivm-layout-paper";
+  const FORMAT_KEY = "ivm-layout-format";
   let paper = "letter";
-  try { paper = localStorage.getItem(LAYOUT_KEY) || paper; } catch { /* storage blocked */ }
+  let format = "pdf";
+  try {
+    paper = localStorage.getItem(PAPER_KEY) || paper;
+    format = localStorage.getItem(FORMAT_KEY) === "png" ? "png" : "pdf";
+  } catch { /* storage blocked */ }
   await formDialog({
-    title: `Download ${floor.name} as a PDF`,
-    intro: h("p", { class: "muted small-text", text: "The plan with every room outlined, and over each room its name and the tenants that have it today. The names stay sharp however far you zoom in or however large it is printed." }),
+    title: `Download ${floor.name}`,
+    intro: h("p", { class: "muted small-text", text: "The plan with every room outlined, and over each room its name and the tenants that have it today." }),
     fields: [
+      { name: "format", label: "Save as", type: "select", value: format, options: [{ value: "pdf", label: "PDF" }, { value: "png", label: "PNG image" }],
+        hint: "A PDF stays sharp however far you zoom in or however large it is printed. A PNG is a picture, for a slide, an email or a document." },
       { name: "paper", label: "Paper", type: "select", value: paper, options: [
         { value: "letter", label: "Letter (8.5 x 11 in)" }, { value: "tabloid", label: "Tabloid (11 x 17 in)" }, { value: "large", label: "Large format (24 x 36 in)" }],
-        hint: "The page is turned whichever way shows the plan larger." },
+        hint: "The page is turned whichever way shows the plan larger. A PNG has the page's shape, with enough dots to print at that size." },
       { name: "color", label: "Color the rooms by", type: "select", value: planColorBy(), options: [...Object.entries(COLOR_BY).map(([value, label]) => ({ value, label })), { value: "none", label: "No color, outlines only" }] },
       { name: "names", label: "Show each room's own name as well as its tenants", type: "checkbox", value: true }
     ],
     submitLabel: "Download",
     onSubmit: async (v) => {
-      try { localStorage.setItem(LAYOUT_KEY, v.paper); } catch { /* storage blocked */ }
-      await download(`/api/floors/${floor.id}/layout.pdf?${new URLSearchParams({ paper: v.paper, color: v.color, names: v.names ? "1" : "0" })}`);
+      try {
+        localStorage.setItem(PAPER_KEY, v.paper);
+        localStorage.setItem(FORMAT_KEY, v.format);
+      } catch { /* storage blocked */ }
+      const query = new URLSearchParams({ paper: v.paper, color: v.color, names: v.names ? "1" : "0" });
+      if (v.format === "png") await downloadLayoutPng(floor, query);
+      else await download(`/api/floors/${floor.id}/layout.pdf?${query}`);
       return true;
     }
   });
+}
+
+// A picture's most dots: what an iPad's browser will still draw (about 4,000 x 4,000).
+const LAYOUT_PNG_DOTS = 16000000;
+
+/** Draws a floor's layout as the server lays it out (the scene the PDF is written from) and saves it as a PNG. */
+async function downloadLayoutPng(floor, query) {
+  const { scene, plan, name } = await api(`/api/floors/${floor.id}/layout.json?${query}`);
+  const picture = new Image();
+  picture.src = plan;
+  await picture.decode();
+  // 300 dots an inch (a page is measured in points, 72 an inch), or as near as the most dots allow.
+  let scale = Math.min(300 / 72, Math.sqrt(LAYOUT_PNG_DOTS / (scene.width * scene.height)));
+  let blob = null;
+  for (let tries = 0; tries < 3 && !blob; tries += 1, scale /= 2) {
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(scene.width * scale);
+    canvas.height = Math.round(scene.height * scale);
+    const ctx = canvas.getContext("2d");
+    if (!ctx) continue;
+    drawLayout(ctx, scene, picture, scale);
+    blob = await new Promise((done) => { canvas.toBlob(done, "image/png"); });
+  }
+  if (!blob) throw new Error("This browser couldn't make a picture that large. Choose a smaller paper, or save a PDF instead.");
+  const a = h("a", { href: URL.createObjectURL(blob), download: `${name}.png` });
+  document.body.append(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+}
+
+/** A layout's scene on a canvas, `scale` dots to a point: the page, the plan, the rooms, their words, the key. */
+function drawLayout(ctx, scene, picture, scale) {
+  ctx.scale(scale, scale);
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, scene.width, scene.height);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "high";
+  const p = scene.plan;
+  ctx.drawImage(picture, p.x, p.y, p.width, p.height);
+  ctx.lineJoin = "round";
+  ctx.lineCap = "round";
+  ctx.strokeStyle = scene.frame.color;
+  ctx.lineWidth = scene.frame.line;
+  ctx.strokeRect(p.x, p.y, p.width, p.height);
+
+  for (const room of scene.rooms) {
+    ctx.beginPath();
+    room.points.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+    ctx.closePath();
+    if (room.fill) {
+      ctx.globalAlpha = room.alpha;
+      ctx.fillStyle = room.fill;
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+    ctx.strokeStyle = room.stroke;
+    ctx.lineWidth = room.line;
+    ctx.stroke();
+  }
+
+  // The words were measured in Helvetica; Arial has its widths. In any other face a line is kept to its measured width.
+  const face = (t) => `${t.bold ? "bold " : ""}${t.size}px Helvetica, Arial, sans-serif`;
+  ctx.textBaseline = "alphabetic";
+  ctx.textAlign = "center";
+  for (const w of scene.words) {
+    if (!w.text || !(w.width > 0)) continue;
+    ctx.font = face(w);
+    ctx.strokeStyle = `rgba(255, 255, 255, ${scene.halo.alpha})`;
+    ctx.lineWidth = w.size * scene.halo.width;
+    ctx.strokeText(w.text, w.x, w.y, w.width);
+    ctx.fillStyle = w.color;
+    ctx.fillText(w.text, w.x, w.y, w.width);
+  }
+
+  for (const s of scene.swatches) {
+    if (s.alpha) {
+      ctx.globalAlpha = s.alpha;
+      ctx.fillStyle = s.color;
+      ctx.fillRect(s.x, s.y, s.size, s.size);
+      ctx.globalAlpha = 1;
+    }
+    ctx.strokeStyle = s.color;
+    ctx.lineWidth = s.line;
+    ctx.strokeRect(s.x, s.y, s.size, s.size);
+  }
+  ctx.textAlign = "left";
+  for (const t of scene.texts) {
+    if (!t.text || !(t.width > 0)) continue;
+    ctx.font = face(t);
+    ctx.fillStyle = t.color;
+    ctx.fillText(t.text, t.x, t.y, t.width);
+  }
 }
 
 /** In drawing mode: the tools, and what to do with the chosen one. */
@@ -910,10 +1017,11 @@ async function fillSizes(offices) {
 function planLegend(offices) {
   const colorBy = planColorBy();
   const kinds = facilitiesView.kinds;
-  const item = (label, count, { status = null, color = null, hint = null } = {}) => {
+  const item = (label, count, { status = null, color = null, hint = null, onPick = null } = {}) => {
     const swatch = h("span", { class: `plan-swatch${status ? ` status-${status}` : ""}`, "aria-hidden": "true" });
     if (color) swatch.style.setProperty("--office", color);
-    return h("li", { title: hint }, swatch, h("span", { text: label }), h("strong", { text: String(count) }));
+    const name = onPick ? h("button", { type: "button", class: "link-btn", text: label, title: `Choose the color for ${label}`, onclick: onPick }) : h("span", { text: label });
+    return h("li", { title: hint }, swatch, name, h("strong", { text: String(count) }));
   };
   let items;
   if (colorBy === "type") {
@@ -925,13 +1033,27 @@ function planLegend(offices) {
       ...kinds.classes.map((c) => item(`Classified: ${c.name}`, offices.filter((o) => o.classId === c.id).length, { color: c.color }))];
   } else if (colorBy === "tenant") {
     const by = facilitiesView.tenantColors || { tenants: [], several: { rooms: 0 }, none: { color: "#94a3b8", rooms: offices.length } };
-    items = by.tenants.map((t) => item(t.name, t.rooms, { color: t.color }));
+    // Those who edit facilities choose a company's color from its name.
+    items = by.tenants.map((t) => item(t.name, t.rooms, { color: t.color, onPick: canEditFacilities() && t.companyId ? () => editCompanyColor(t) : null }));
     if (by.several.rooms) items.push(item("Several tenants", by.several.rooms, { color: by.several.color, hint: "Rooms more than one company has today" }));
     if (by.none.rooms) items.push(item("No tenant", by.none.rooms, { color: by.none.color, hint: "Rooms no company has today" }));
   } else {
     items = Object.entries(OFFICE_STATUS).map(([s, d]) => item(d.label, offices.filter((o) => o.status === s).length, { status: s, hint: d.hint }));
   }
   return h("ul", { class: "plan-legend" }, items);
+}
+
+/** Chooses a company's color on the plans colored by tenant, or goes back to the one the tool gives it. */
+async function editCompanyColor(tenant) {
+  const save = (color) => api(`/api/facilities/company-colors/${tenant.companyId}`, { method: "PUT", body: { color } });
+  const saved = await formDialog({
+    title: `Color for ${tenant.name}`,
+    intro: h("p", { class: "muted small-text", text: "Used wherever a plan is colored by tenant: on every floor, on screen and in the PDF." }),
+    fields: [{ name: "color", label: "Color", type: "color", value: tenant.color, half: true }],
+    extraActions: tenant.chosen ? [{ label: "Use the automatic color", close: true, onClick: async () => { await save(null); return true; } }] : [],
+    onSubmit: async (v) => { await save(v.color); return true; }
+  });
+  if (saved) { toast("Saved."); loadFloors(); }
 }
 
 function floorSide(floor, offices) {

@@ -548,8 +548,8 @@ Home.
   trackpad pinch, zooms where the pointer is. Drag the plan to move around it; while drawing,
   hold Space and drag, or drag with the middle mouse button. Each floor keeps its zoom while you
   work on it.
-- **A floor's layout as a PDF.** **Download PDF** on a floor plan (anyone who sees Facilities)
-  saves the plan with every room outlined and, over each room, its name and the tenants that
+- **A floor's layout as a PDF or a PNG.** **Download** on a floor plan (anyone who sees
+  Facilities) saves the plan with every room outlined and, over each room, its name and the tenants that
   have it today; a room let from a later day shows who is coming and from when. Choose the
   paper (Letter, Tabloid 11 x 17, or large format 24 x 36), what colors the rooms (availability,
   room type, classification, tenant, or outlines only), and whether rooms show their own names. The
@@ -558,7 +558,10 @@ Home.
   its room; the plan itself goes in exactly as it was uploaded, so it is as sharp as that
   picture is. A key under the plan says what the colors mean, and names any tenant whose
   room isn't drawn on the plan. Text is Windows Latin 1 (as in a MOD's PDF). Each download is
-  in the audit log.
+  in the audit log. **Save as** chooses a **PDF** or a **PNG image** of the same layout, for a
+  slide, an email or a document. The PNG has the page's shape at 300 dots an inch, or fewer
+  on the larger papers: a picture is kept to 16 million dots, which is about 290 an inch on
+  Tabloid and 135 on the large format. It is drawn in the browser, in its Helvetica or Arial.
 - **Scale (optional).** **Set scale**: click the two ends of something whose real length you
   know (a wall, a dimension line) and give its length in feet. Each office's area is then
   measured from its outline and offered as a suggestion: it fills in the size of a new office
@@ -578,7 +581,10 @@ Home.
   this browser.
 - **By tenant.** Each company with a room on the floor today has its own color, given out by
   the tool: the same one on every floor, on screen and in the PDF, and from one day to the
-  next. A room more than one company has is dark gray (**Several tenants**), and a room nobody
+  next. Those who edit Facilities can choose a company's color instead: with the plan colored
+  by tenant, click the company's name in the key beside the plan and pick the color (**Use the
+  automatic color** goes back). The choice is the company's on every floor, and is in the
+  audit log. A room more than one company has is dark gray (**Several tenants**), and a room nobody
   has today is light gray on screen and an outline only in the PDF (**No tenant**), also when
   it is let from a later day. There are 18 colors; a floor with more companies than that has
   some twice, and the names over the rooms tell them apart.

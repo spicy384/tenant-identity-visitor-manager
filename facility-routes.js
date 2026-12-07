@@ -13,7 +13,7 @@
  */
 const express = require("express");
 const { STATUSES } = require("./facilities");
-const { buildFloorPdf } = require("./floor-pdf");
+const { buildFloorPdf, floorScene, HALO, HALO_WIDTH } = require("./floor-pdf");
 const { tenantColors } = require("./tenant-colors");
 const { dayWords, shiftDay } = require("./leases");
 
@@ -118,6 +118,9 @@ function createFacilityRoutes({ access, facilities, leases, directory, sites, au
     res.json({ ok: true, floor });
   });
 
+  /** What a layout's file is called, without its ending: the site, the floor and the day. */
+  const layoutName = (floor, asOf) => `${floor.siteName} ${floor.name} layout ${asOf}`.replace(/[\\/:*?"<>|]+/g, " ").replace(/\s+/g, " ").trim();
+
   /**
    * The floor's layout as a PDF: its plan with each room outlined and named, and who has it
    * today. ?paper=letter|tabloid|large, ?color=status|type|classification|tenant|none (as the plan's
@@ -129,7 +132,7 @@ function createFacilityRoutes({ access, facilities, leases, directory, sites, au
     const colorBy = String(req.query.color || "status");
     const data = buildFloorPdf({ floor, plan, offices, kinds, asOf, paper, colorBy, roomNames: req.query.names !== "0" });
     auditFrom(req, "floor.layout_pdf", `${floor.siteName}: ${floor.name}`, `${paper} paper`);
-    const name = `${floor.siteName} ${floor.name} layout ${asOf}.pdf`.replace(/[\\/:*?"<>|]+/g, " ").replace(/\s+/g, " ").trim();
+    const name = `${layoutName(floor, asOf)}.pdf`;
     res.set({
       "Content-Type": "application/pdf",
       "Content-Length": String(data.length),
@@ -138,6 +141,21 @@ function createFacilityRoutes({ access, facilities, leases, directory, sites, au
       "Cache-Control": "private, no-store"
     });
     res.end(data);
+  });
+
+  /**
+   * The same layout for a PNG, which the browser draws: { scene (what goes where on the page:
+   * floor-pdf.js's floorScene, with halo: the white around the rooms' words), plan (the
+   * picture's address), name (the file's, without ".png") }. The choices are layout.pdf's.
+   */
+  router.get("/api/floors/:id/layout.json", readFacilities, (req, res) => {
+    const { floor, offices, kinds, asOf } = facilities.layout(idOf(req), { ...scoped(req), picture: false });
+    const paper = String(req.query.paper || "letter");
+    const colorBy = String(req.query.color || "status");
+    const scene = floorScene({ floor, size: floor.planRef ? { width: floor.planWidth, height: floor.planHeight } : null, offices, kinds, asOf, paper, colorBy, roomNames: req.query.names !== "0" });
+    auditFrom(req, "floor.layout_png", `${floor.siteName}: ${floor.name}`, `${paper} paper`);
+    res.set("Cache-Control", "private, no-store");
+    res.json({ scene: { ...scene, halo: { alpha: HALO, width: HALO_WIDTH } }, plan: `/api/floor-plans/${floor.planRef}`, name: layoutName(floor, asOf) });
   });
 
   router.get("/api/floor-plans/:ref", readFacilities, (req, res) => {
@@ -329,6 +347,15 @@ function createFacilityRoutes({ access, facilities, leases, directory, sites, au
   router.put("/api/facilities/unclassified-color", editFacilities, (req, res) => {
     const color = facilities.setUnclassifiedColor(req.body?.color);
     auditFrom(req, "room_class.update", "Unclassified", color);
+    res.json({ ok: true, color });
+  });
+
+  /** A company's color on the plans colored by tenant: { color: "#RRGGBB" }, or null for the one given out. */
+  router.put("/api/facilities/company-colors/:id", editFacilities, (req, res) => {
+    const company = directory.getCompany(idOf(req), { sites: req.ctx.sites });
+    if (!company) throw fail(404, "No such company, or not at your sites.");
+    const color = facilities.setCompanyColor(company.id, req.body?.color);
+    auditFrom(req, "facilities.company_color", company.name, color || "automatic");
     res.json({ ok: true, color });
   });
 

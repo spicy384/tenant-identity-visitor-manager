@@ -10,7 +10,7 @@ const os = require("os");
 const path = require("path");
 const zlib = require("zlib");
 const { createChecker } = require("./helpers/assert");
-const { buildFloorPdf, placeWords, rectInside } = require("../floor-pdf");
+const { buildFloorPdf, floorScene, placeWords, rectInside } = require("../floor-pdf");
 const { tenantColors, PALETTE } = require("../tenant-colors");
 
 const { check, report } = createChecker("Facilities");
@@ -77,8 +77,20 @@ function layoutPdfTests() {
   check("layout: colored by tenant, each company's rooms in its own color", (byTenant.match(/ h f Q/g) || []).length === 2 && (byTenant.match(/ h S Q/g) || []).length === 4
     && byTenant.includes("(Northwind Labs \\(1\\)) Tj") && byTenant.includes("(Several tenants \\(1\\)) Tj") && byTenant.includes("(No tenant \\(2\\)) Tj") && !byTenant.includes("(Adatum \\(") && !byTenant.includes("(Occupied"));
 
+  // The scene the PDF is written from, which the browser draws a PNG from.
+  const scene = floorScene({ floor, size: { width: 60, height: 30 }, offices, kinds, asOf: "2026-12-07", colorBy: "tenant" });
+  const onPlan = ([x, y]) => x >= scene.plan.x - 0.01 && x <= scene.plan.x + scene.plan.width + 0.01 && y >= scene.plan.y - 0.01 && y <= scene.plan.y + scene.plan.height + 0.01;
+  const onPage = (t) => t.x >= 0 && t.x <= scene.width && t.y >= 0 && t.y <= scene.height;
+  check("scene: the page, with the plan and every drawn room on it", scene.width === 792 && scene.height === 612 && Math.abs(scene.plan.width / scene.plan.height - 2) < 0.001 && scene.rooms.length === 4 && scene.rooms.every((r) => r.points.every(onPlan)));
+  check("scene: rooms carry their color, and a room nobody has is an outline only", scene.rooms.filter((r) => r.fill).length === 2 && scene.rooms.every((r) => /^#[0-9a-f]{6}$/.test(r.stroke) && r.alpha === 0.36 && r.line > 0));
+  check("scene: the words over the rooms, and the texts and key around the plan", scene.words.some((w) => w.text === "Northwind Labs" && w.bold && w.width > 0 && onPlan([w.x, w.y])) && scene.texts[0].text === "Level 2" && scene.texts[0].bold
+    && scene.texts.some((t) => t.text === "No tenant (2)") && scene.swatches.some((s) => s.alpha === 0) && scene.swatches.some((s) => s.alpha === 0.36) && [...scene.words, ...scene.texts, ...scene.swatches].every(onPage));
+  let sizeless = null;
+  try { floorScene({ floor, size: null, offices }); } catch (error) { sizeless = error; }
+  check("scene: needs the plan's size", sizeless?.status === 400 && /Upload the floor's plan first/.test(sizeless.message));
+
   // A company's color: its own on every floor, and no two on a floor alike while there are colors left.
-  const held = (id, ...companies) => ({ id, holders: companies.map(([companyId, companyName]) => ({ companyId, companyName })) });
+  const held = (id, ...companies) => ({ id, holders: companies.map(([companyId, companyName, companyColor]) => ({ companyId, companyName, companyColor })) });
   const n = PALETTE.length;
   const up = tenantColors([held(1, [3, "Contoso Legal"]), held(2, [4, "Northwind Labs"]), held(3, [4, "Northwind Labs"]), held(4, [3, "Contoso Legal"], [4, "Northwind Labs"]), held(5)]);
   const down = tenantColors([held(9, [4, "Northwind Labs"]), held(10, [20, "Fabrikam"])]);
@@ -91,6 +103,9 @@ function layoutPdfTests() {
   check("tenant colors: part of a floor is colored as the whole floor is", tenantColors([whole[1]], whole).rooms[2] === tenantColors(whole).rooms[2] && tenantColors([whole[1]], whole).tenants.length === 1);
   const crowd = tenantColors(Array.from({ length: n + 3 }, (_, i) => held(i + 1, [i + 1, `Company ${i + 1}`])));
   check("tenant colors: more companies than colors still get one each", crowd.tenants.length === n + 3 && crowd.tenants.every((t) => PALETTE.includes(t.color)) && new Set(crowd.tenants.map((t) => t.color)).size === n);
+  const picked = tenantColors([held(1, [2, "Adatum", "#ABCDEF"]), held(2, [3, "Contoso Legal"]), held(3, [4, "Northwind Labs", PALETTE[3]])]);
+  check("tenant colors: a color chosen for a company is its color, and nobody else's on the floor", picked.rooms[1] === "#abcdef" && picked.rooms[3] === PALETTE[3] && picked.rooms[2] === PALETTE[4]
+    && picked.tenants.map((t) => t.chosen).join() === "true,false,true");
 
   let refused = [];
   for (const more of [{ plan: null }, { paper: "a0" }, { colorBy: "mood" }, { plan: { type: "image/png", data: Buffer.concat([plainPng(4, 4).subarray(0, 40), Buffer.alloc(8)]) } }]) {
@@ -506,6 +521,25 @@ async function main() {
     && tint.rooms[suite.id] === tint.tenants[0].color && Object.keys(tint.rooms).length === 1 && tint.none.rooms === 1 && tint.several.rooms === 0, JSON.stringify(tint));
   const tinted = (await lee.get(`/api/floors/${sheet.id}/layout.pdf?color=tenant`)).data.body.toString("latin1");
   check("layout PDF: colored by tenant", tinted.includes("(Rated Tenant \\(1\\)) Tj") && tinted.includes("(No tenant \\(1\\)) Tj") && (tinted.match(/ h f Q/g) || []).length === 1);
+  r = await manager.put(`/api/facilities/company-colors/${tenantCo.id}`, { color: "#FF0000" });
+  const red = (await lee.get(`/api/floors/${sheet.id}`)).data.tenantColors;
+  check("company color: chosen by those who edit facilities, and used on the plan and in the PDF", r.status === 200 && r.data.color === "#ff0000" && red.tenants[0].color === "#ff0000" && red.tenants[0].chosen === true && red.rooms[suite.id] === "#ff0000"
+    && (await lee.get(`/api/floors/${sheet.id}/layout.pdf?color=tenant`)).data.body.toString("latin1").includes("/Deep gs 1 0 0 rg"), JSON.stringify(red));
+  check("company color: #RRGGBB only, not for those who only read, nor a company at sites the account can't see", (await manager.put(`/api/facilities/company-colors/${tenantCo.id}`, { color: "red" })).status === 400
+    && (await lee.put(`/api/facilities/company-colors/${tenantCo.id}`, { color: "#00ff00" })).status === 403 && (await harborManager.put(`/api/facilities/company-colors/${initech.id}`, { color: "#00ff00" })).status === 404);
+  r = await manager.put(`/api/facilities/company-colors/${tenantCo.id}`, { color: null });
+  const back = (await lee.get(`/api/floors/${sheet.id}`)).data.tenantColors;
+  check("company color: cleared, the company has the one given out again", r.status === 200 && r.data.color === null && back.tenants[0].color === tint.tenants[0].color && back.tenants[0].chosen === false);
+  check("company color: changes are logged", (await admin.get("/api/audit?action=facilities.company_color")).data.entries.some((e) => /Rated Tenant/.test(JSON.stringify(e)) && /#ff0000/.test(JSON.stringify(e))));
+  r = await lee.get(`/api/floors/${sheet.id}/layout.json?paper=tabloid&color=tenant`);
+  check("layout PNG: the same layout for the browser to draw, and where the plan's picture is", r.status === 200 && r.data.scene.width === 1224 && r.data.scene.height === 792 && r.data.scene.rooms.length === 2
+    && r.data.scene.words.some((w) => w.text === "Rated Tenant") && r.data.scene.halo.alpha > 0 && /^Harbor Point Mezzanine layout \d{4}-\d\d-\d\d$/.test(r.data.name) && (await lee.get(r.data.plan)).status === 200, JSON.stringify(r.data).slice(0, 300));
+  const loft = (await manager.post("/api/floors", { siteId: harbor.id, name: "Loft" })).data.floor;
+  check("layout PNG: needs the floor's plan, and a paper and coloring it knows", (await manager.get(`/api/floors/${loft.id}/layout.json`)).status === 400
+    && (await manager.get(`/api/floors/${sheet.id}/layout.json?paper=a0`)).status === 400 && (await manager.get(`/api/floors/${sheet.id}/layout.json?color=mood`)).status === 400);
+  await manager.del(`/api/floors/${loft.id}`);
+  check("layout PNG: not for the front desk, nor a floor at a site the account can't see", (await desk.get(`/api/floors/${sheet.id}/layout.json`)).status === 403 && (await harborManager.get(`/api/floors/${riverFloor.id}/layout.json`)).status === 404);
+  check("layout PNG: downloads are logged", (await admin.get("/api/audit?action=floor.layout_png")).data.entries.some((e) => /Harbor Point: Mezzanine/.test(JSON.stringify(e))));
   check("layout PDF: not for the front desk, nor a floor at a site the account can't see", (await desk.get(`/api/floors/${sheet.id}/layout.pdf`)).status === 403 && (await harborManager.get(`/api/floors/${riverFloor.id}/layout.pdf`)).status === 404);
   check("layout PDF: downloads are logged", (await admin.get("/api/audit?action=floor.layout_pdf")).data.entries.some((e) => /Harbor Point: Mezzanine/.test(JSON.stringify(e))));
 
