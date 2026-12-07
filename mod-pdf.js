@@ -94,7 +94,7 @@ function wrap(text, font, size, width) {
 // --- the logo ----------------------------------------------------------------------------------------
 
 /** A JPEG's size and colours, from the frame header among its markers. */
-function readJpeg(data) {
+function readJpeg(data, what = "logo") {
   let p = 2;
   while (p + 9 < data.length) {
     if (data[p] !== 0xff) { p += 1; continue; }
@@ -109,13 +109,13 @@ function readJpeg(data) {
     }
     p += 2 + length;
   }
-  throw fail(400, "The logo's JPEG can't be read: save it again, or use a PNG.");
+  throw fail(400, `The ${what}'s JPEG can't be read: save it again, or use a PNG.`);
 }
 
 const MAX_LOGO_PIXELS = 4000 * 4000;
 
 /** A PNG taken apart: its header, palette, transparency and (still compressed) pixels. */
-function readPng(data) {
+function readPng(data, what = "logo") {
   const out = { idat: [], palette: null, trns: null };
   let p = 8;
   while (p + 12 <= data.length) {
@@ -129,15 +129,15 @@ function readPng(data) {
     else if (type === "IEND") break;
     p += 12 + length;
   }
-  if (!out.width || !out.height || !out.idat.length || ![0, 2, 3, 4, 6].includes(out.color)) throw fail(400, "The logo's PNG can't be read: save it again, or use a JPEG.");
-  if (out.interlace) throw fail(400, "The logo is an interlaced PNG: save it without interlacing, or as a JPEG.");
-  if (out.width * out.height > MAX_LOGO_PIXELS) throw fail(400, "The logo is too large: at most 4,000 pixels each way.");
+  if (!out.width || !out.height || !out.idat.length || ![0, 2, 3, 4, 6].includes(out.color)) throw fail(400, `The ${what}'s PNG can't be read: save it again, or use a JPEG.`);
+  if (out.interlace) throw fail(400, `The ${what} is an interlaced PNG: save it without interlacing, or as a JPEG.`);
+  if (out.width * out.height > MAX_LOGO_PIXELS) throw fail(400, `The ${what} is too large: at most 4,000 pixels each way.`);
   return out;
 }
 
 /** A PNG's rows with their filters undone: `stride` bytes a row, `bpp` bytes a pixel (at least 1). */
-function unfilter(rows, height, stride, bpp) {
-  if (rows.length < height * (stride + 1)) throw fail(400, "The logo's PNG is cut short: save it again.");
+function unfilter(rows, height, stride, bpp, what = "logo") {
+  if (rows.length < height * (stride + 1)) throw fail(400, `The ${what}'s PNG is cut short: save it again.`);
   const out = Buffer.alloc(height * stride);
   for (let y = 0; y < height; y += 1) {
     const type = rows[y * (stride + 1)];
@@ -159,19 +159,20 @@ function unfilter(rows, height, stride, bpp) {
 }
 
 /**
- * A logo as the PDF holds it: { width, height, dict, data, mask }: the image's dictionary
+ * A picture as a PDF holds it: { width, height, dict, data, mask }: the image's dictionary
  * entries and its bytes, and for one with transparency a second, grey image of how solid each
- * pixel is ({ dict, data }). Throws for one that can't be used, saying how to save it.
+ * pixel is ({ dict, data }). Throws for one that can't be used, saying how to save it; `what`
+ * is what the picture is called there (a MOD's logo, a floor plan).
  */
-function readLogo({ type, data }) {
+function readImage({ type, data }, what = "logo") {
   if (type === "image/jpeg") {
-    const j = readJpeg(data);
-    if (j.width * j.height > MAX_LOGO_PIXELS) throw fail(400, "The logo is too large: at most 4,000 pixels each way.");
+    const j = readJpeg(data, what);
+    if (j.width * j.height > MAX_LOGO_PIXELS) throw fail(400, `The ${what} is too large: at most 4,000 pixels each way.`);
     const space = j.channels === 1 ? "/DeviceGray" : j.channels === 3 ? "/DeviceRGB" : "/DeviceCMYK /Decode [1 0 1 0 1 0 1 0]";
     return { width: j.width, height: j.height, dict: `/ColorSpace ${space} /BitsPerComponent ${j.bits} /Filter /DCTDecode`, data, mask: null };
   }
-  if (type !== "image/png") throw fail(400, "The logo must be a PNG or JPEG image.");
-  const png = readPng(data);
+  if (type !== "image/png") throw fail(400, `The ${what} must be a PNG or JPEG image.`);
+  const png = readPng(data, what);
   const channels = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 }[png.color];
   const colors = png.color === 2 || png.color === 6 ? 3 : 1;
   const space = png.color === 3 ? `[/Indexed /DeviceRGB ${Math.max(0, Math.floor((png.palette?.length || 3) / 3) - 1)} <${(png.palette || Buffer.alloc(3)).toString("hex")}>]` : colors === 3 ? "/DeviceRGB" : "/DeviceGray";
@@ -185,10 +186,10 @@ function readLogo({ type, data }) {
   try {
     rows = zlib.inflateSync(packed, { maxOutputLength: MAX_LOGO_PIXELS * 8 + png.height });
   } catch {
-    throw fail(400, "The logo's PNG can't be read: save it again, or use a JPEG.");
+    throw fail(400, `The ${what}'s PNG can't be read: save it again, or use a JPEG.`);
   }
   const stride = Math.ceil((png.width * channels * png.bits) / 8);
-  const pixels = unfilter(rows, png.height, stride, Math.max(1, (channels * png.bits) / 8));
+  const pixels = unfilter(rows, png.height, stride, Math.max(1, (channels * png.bits) / 8), what);
   const maskDict = (bits) => `/ColorSpace /DeviceGray /BitsPerComponent ${bits} /Filter /FlateDecode`;
   if (png.color === 3) {
     // A palette with see-through entries: the pixels stay, and each one's entry says how solid it is.
@@ -213,8 +214,12 @@ function readLogo({ type, data }) {
     c += colors * bytes;
     a += bytes;
   }
-  return { width: png.width, height: png.height, dict: `/ColorSpace ${space} /BitsPerComponent ${png.bits} /Filter /FlateDecode`, data: zlib.deflateSync(color), mask: { dict: maskDict(png.bits), data: zlib.deflateSync(alpha) } };
+  // Solid all over (as a browser saves a plan): nothing to see through, so no second image.
+  const solid = alpha.every((b) => b === 255);
+  return { width: png.width, height: png.height, dict: `/ColorSpace ${space} /BitsPerComponent ${png.bits} /Filter /FlateDecode`, data: zlib.deflateSync(color), mask: solid ? null : { dict: maskDict(png.bits), data: zlib.deflateSync(alpha) } };
 }
+
+const readLogo = (file) => readImage(file, "logo");
 
 // --- the document template -------------------------------------------------------------------------
 
@@ -418,4 +423,4 @@ function buildModPdf({ document = {}, logo = null, number, tenant, lease = "", l
   return pdf.finish(catalog, info);
 }
 
-module.exports = { buildModPdf, readLogo, fillDocument, wrap, widthOf, codesOf, DEFAULT_DOCUMENT, DOCUMENT_PLACES, LIST_STYLES, ALIGNS, FACES };
+module.exports = { buildModPdf, readLogo, readImage, fillDocument, wrap, widthOf, widthOfCodes, codesOf, pdfString, pdfWriter, num, DEFAULT_DOCUMENT, DOCUMENT_PLACES, LIST_STYLES, ALIGNS, FACES };

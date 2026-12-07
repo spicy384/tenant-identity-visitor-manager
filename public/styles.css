@@ -650,7 +650,7 @@ tr.is-picked td { background: var(--primary-soft); }
 .inline-label { display: flex; flex-direction: row; align-items: center; gap: 8px; margin: 0; }
 .inline-label select { width: auto; min-width: 180px; }
 .floor-layout { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 16px; align-items: start; }
-@media (max-width: 960px) { .floor-layout { grid-template-columns: 1fr; } }
+@media (max-width: 960px) { .floor-layout { grid-template-columns: minmax(0, 1fr); } }
 .plan-viewer { position: relative; min-width: 0; }
 .plan-pane { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 10px; box-shadow: var(--shadow-sm); overflow: auto; max-height: calc(100vh - 210px); overscroll-behavior: contain; }
 /* The hands on a plan are drawn here, a dark line with a white halo: the system's white hand can
@@ -721,6 +721,11 @@ polyline.plan-draft { fill: none; }
 .segmented button + button { border-left: 1px solid var(--border-strong); }
 .segmented button.is-current { background: var(--primary); color: var(--primary-fg); }
 .segmented button:disabled { opacity: 0.45; }
+/* On a phone, Color by goes under its label and its four choices are set tighter, to fit across. */
+@media (max-width: 480px) {
+  .toolbar div.inline-label { flex-wrap: wrap; row-gap: 4px; }
+  .toolbar .segmented button { padding: 6px 7px; font-size: 0.8125rem; }
+}
 .fill-sizes { margin-top: 12px; width: 100%; }
 .plan-swatch { display: inline-block; width: 12px; height: 12px; border-radius: 3px; border: 2px solid var(--office); background: color-mix(in srgb, var(--office) 30%, transparent); flex: none; }
 .plan-legend { list-style: none; margin: 8px 0 12px; padding: 0; display: grid; gap: 6px; }

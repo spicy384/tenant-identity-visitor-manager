@@ -20,8 +20,8 @@ const OFFICE_STATUS = {
   unavailable: { label: "Unavailable", badge: "muted" }
 };
 
-// What colors the rooms on the plan: their availability, their type, or their classification.
-const COLOR_BY = { status: "Availability", type: "Room type", classification: "Classification" };
+// What colors the rooms on the plan: their availability, their type, their classification, or who has them.
+const COLOR_BY = { status: "Availability", type: "Room type", classification: "Classification", tenant: "Tenant" };
 const COLOR_BY_KEY = "ivm-plan-color";
 function planColorBy() {
   try { return COLOR_BY[localStorage.getItem(COLOR_BY_KEY)] ? localStorage.getItem(COLOR_BY_KEY) : "status"; } catch { return "status"; }
@@ -37,6 +37,8 @@ async function roomKinds(fresh = false) {
 function roomColor(o, colorBy = planColorBy()) {
   if (colorBy === "type") return o.roomType?.color || "#94a3b8";
   if (colorBy === "classification") return o.classification?.color || facilitiesView.kinds?.unclassified.color || "#16a34a";
+  // Each company's own color (the server gives them out: tenant-colors.js); gray for a room nobody has.
+  if (colorBy === "tenant") return facilitiesView.tenantColors?.rooms[o.id] || facilitiesView.tenantColors?.none.color || "#94a3b8";
   return null;
 }
 
@@ -227,6 +229,7 @@ async function loadFloors() {
   if (facilitiesView.floor?.id !== floor.id) Object.assign(facilitiesView, { selected: null, vertex: null, placing: null });
   facilitiesView.floor = floor;
   facilitiesView.offices = data.offices;
+  facilitiesView.tenantColors = data.tenantColors || null;
   if (!floor.planRef) facilitiesView.drawing = false;
 
   const picker = h("select", { "aria-label": "Floor", onchange: () => { location.hash = `#floors/${picker.value}`; } },
@@ -244,6 +247,8 @@ async function loadFloors() {
     h("label", { class: "inline-label" }, h("span", { text: "Floor" }), picker),
     h("div", { class: "inline-label" }, h("span", { class: "muted small-text", text: "Color by" }), colorSwitch),
     h("span", { class: "spacer" }),
+    h("button", { type: "button", class: "secondary", text: "Download PDF", disabled: !floor.planRef,
+      title: floor.planRef ? "The plan with each room's name and its tenants, to print or send" : "Upload a floor plan first", onclick: () => downloadLayout(floor) }),
     editor ? [
       h("button", { type: "button", class: facilitiesView.choosing ? "primary" : "secondary", text: facilitiesView.choosing ? "Done selecting" : "Select rooms",
         title: "Choose several rooms to change them together", onclick: () => setChoosing(!facilitiesView.choosing) }),
@@ -255,6 +260,30 @@ async function loadFloors() {
   const bar = h("div", { id: "floor-actions", class: "bulk-bar", hidden: true });
   body.replaceChildren(toolbar, facilitiesView.drawing ? planTools() : "", bar, h("div", { class: "floor-layout" }, planPane(floor, data.offices), floorSide(floor, data.offices)));
   if (facilitiesView.choosing) showChoice();
+}
+
+/** Asks how the floor's layout should be printed, then saves it as a PDF (floor-pdf.js on the server). */
+async function downloadLayout(floor) {
+  const LAYOUT_KEY = "ivm-layout-paper";
+  let paper = "letter";
+  try { paper = localStorage.getItem(LAYOUT_KEY) || paper; } catch { /* storage blocked */ }
+  await formDialog({
+    title: `Download ${floor.name} as a PDF`,
+    intro: h("p", { class: "muted small-text", text: "The plan with every room outlined, and over each room its name and the tenants that have it today. The names stay sharp however far you zoom in or however large it is printed." }),
+    fields: [
+      { name: "paper", label: "Paper", type: "select", value: paper, options: [
+        { value: "letter", label: "Letter (8.5 x 11 in)" }, { value: "tabloid", label: "Tabloid (11 x 17 in)" }, { value: "large", label: "Large format (24 x 36 in)" }],
+        hint: "The page is turned whichever way shows the plan larger." },
+      { name: "color", label: "Color the rooms by", type: "select", value: planColorBy(), options: [...Object.entries(COLOR_BY).map(([value, label]) => ({ value, label })), { value: "none", label: "No color, outlines only" }] },
+      { name: "names", label: "Show each room's own name as well as its tenants", type: "checkbox", value: true }
+    ],
+    submitLabel: "Download",
+    onSubmit: async (v) => {
+      try { localStorage.setItem(LAYOUT_KEY, v.paper); } catch { /* storage blocked */ }
+      await download(`/api/floors/${floor.id}/layout.pdf?${new URLSearchParams({ paper: v.paper, color: v.color, names: v.names ? "1" : "0" })}`);
+      return true;
+    }
+  });
 }
 
 /** In drawing mode: the tools, and what to do with the chosen one. */
@@ -877,7 +906,7 @@ async function fillSizes(offices) {
 }
 
 /** Beside the plan: the key with counts, the floor's totals, and its offices (with those not yet drawn). */
-/** The key for the chosen colors: each availability, room type or classification, with how many rooms on the floor have it. */
+/** The key for the chosen colors: each availability, room type, classification or tenant, with how many rooms on the floor have it. */
 function planLegend(offices) {
   const colorBy = planColorBy();
   const kinds = facilitiesView.kinds;
@@ -894,6 +923,11 @@ function planLegend(offices) {
   } else if (colorBy === "classification") {
     items = [item("Unclassified", offices.filter((o) => !o.classId).length, { color: kinds.unclassified.color }),
       ...kinds.classes.map((c) => item(`Classified: ${c.name}`, offices.filter((o) => o.classId === c.id).length, { color: c.color }))];
+  } else if (colorBy === "tenant") {
+    const by = facilitiesView.tenantColors || { tenants: [], several: { rooms: 0 }, none: { color: "#94a3b8", rooms: offices.length } };
+    items = by.tenants.map((t) => item(t.name, t.rooms, { color: t.color }));
+    if (by.several.rooms) items.push(item("Several tenants", by.several.rooms, { color: by.several.color, hint: "Rooms more than one company has today" }));
+    if (by.none.rooms) items.push(item("No tenant", by.none.rooms, { color: by.none.color, hint: "Rooms no company has today" }));
   } else {
     items = Object.entries(OFFICE_STATUS).map(([s, d]) => item(d.label, offices.filter((o) => o.status === s).length, { status: s, hint: d.hint }));
   }

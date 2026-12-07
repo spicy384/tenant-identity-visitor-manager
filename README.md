@@ -548,6 +548,17 @@ Home.
   trackpad pinch, zooms where the pointer is. Drag the plan to move around it; while drawing,
   hold Space and drag, or drag with the middle mouse button. Each floor keeps its zoom while you
   work on it.
+- **A floor's layout as a PDF.** **Download PDF** on a floor plan (anyone who sees Facilities)
+  saves the plan with every room outlined and, over each room, its name and the tenants that
+  have it today; a room let from a later day shows who is coming and from when. Choose the
+  paper (Letter, Tabloid 11 x 17, or large format 24 x 36), what colors the rooms (availability,
+  room type, classification, tenant, or outlines only), and whether rooms show their own names. The
+  page is turned whichever way shows the plan larger. The outlines and names are drawn, not
+  pictures, so they stay sharp at any zoom or print size, each set as large as fits inside
+  its room; the plan itself goes in exactly as it was uploaded, so it is as sharp as that
+  picture is. A key under the plan says what the colors mean, and names any tenant whose
+  room isn't drawn on the plan. Text is Windows Latin 1 (as in a MOD's PDF). Each download is
+  in the audit log.
 - **Scale (optional).** **Set scale**: click the two ends of something whose real length you
   know (a wall, a dimension line) and give its length in feet. Each office's area is then
   measured from its outline and offered as a suggestion: it fills in the size of a new office
@@ -562,8 +573,15 @@ Home.
   are assigned to companies (Office and Storage) or **shared** (the others: no company, no
   rent). Everyone who sees Facilities sees a room's type and classification.
 - **Colors.** **Color by** above the plan colors the rooms by **Availability** (as below), by
-  **Room type** or by **Classification**, in the colors set for them; the key beside the plan
-  follows, with how many rooms on the floor have each. The choice is kept in this browser.
+  **Room type** or by **Classification**, in the colors set for them, or by **Tenant**; the key
+  beside the plan follows, with how many rooms on the floor have each. The choice is kept in
+  this browser.
+- **By tenant.** Each company with a room on the floor today has its own color, given out by
+  the tool: the same one on every floor, on screen and in the PDF, and from one day to the
+  next. A room more than one company has is dark gray (**Several tenants**), and a room nobody
+  has today is light gray on screen and an outline only in the PDF (**No tenant**), also when
+  it is let from a later day. There are 18 colors; a floor with more companies than that has
+  some twice, and the names over the rooms tell them apart.
 - **Status.** Each room's status today: **available**, **occupied**, **upcoming** (free now,
   assigned to a company from a later date), **shared** (a type that isn't assigned to companies)
   or **unavailable** (marked so, e.g. under renovation, and can't be assigned). The key beside

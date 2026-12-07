@@ -8,7 +8,10 @@ const crypto = require("crypto");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
+const zlib = require("zlib");
 const { createChecker } = require("./helpers/assert");
+const { buildFloorPdf, placeWords, rectInside } = require("../floor-pdf");
+const { tenantColors, PALETTE } = require("../tenant-colors");
 
 const { check, report } = createChecker("Facilities");
 const PORT = Number(process.env.TEST_FACILITIES_PORT) || 3992;
@@ -16,6 +19,94 @@ const BASE = `http://127.0.0.1:${PORT}`;
 const password = () => crypto.randomBytes(12).toString("base64url");
 // A 1x1 PNG.
 const PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+
+/** A PNG of one color, `width` by `height` pixels: `color` 6 is color with transparency (all solid), 2 color alone. */
+function plainPng(width, height, color = 6) {
+  const chunk = (type, body) => {
+    const head = Buffer.alloc(4);
+    head.writeUInt32BE(body.length);
+    const tail = Buffer.alloc(4);
+    tail.writeUInt32BE(zlib.crc32(Buffer.concat([Buffer.from(type, "latin1"), body])) >>> 0);
+    return Buffer.concat([head, Buffer.from(type, "latin1"), body, tail]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8;
+  ihdr[9] = color;
+  const channels = color === 6 ? 4 : 3;
+  const rows = Buffer.alloc(height * (1 + width * channels), 255);
+  for (let y = 0; y < height; y += 1) rows[y * (1 + width * channels)] = 0;
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk("IHDR", ihdr), chunk("IDAT", zlib.deflateSync(rows)), chunk("IEND", Buffer.alloc(0))]);
+}
+
+/** The layout's PDF on its own: the page, the rooms' outlines and words, the key. */
+function layoutPdfTests() {
+  const square = [[0.1, 0.1], [0.4, 0.1], [0.4, 0.6], [0.1, 0.6]];
+  const ell = [[0.5, 0.1], [0.9, 0.1], [0.9, 0.3], [0.7, 0.3], [0.7, 0.8], [0.5, 0.8]];
+  const offices = [
+    { id: 1, name: "201", points: square, status: "occupied", holders: [{ companyName: "Northwind Labs" }], roomTypeId: 1, roomType: { color: "#ff0000" }, classId: null },
+    { id: 2, name: "202", points: ell, status: "occupied", holders: [{ companyName: "Contoso Legal" }, { companyName: "Fabrikam (Design)" }], roomTypeId: 1, roomType: { color: "#ff0000" }, classId: 3, classification: { color: "#00ff00" } },
+    { id: 3, name: "203", points: [[0.1, 0.7], [0.3, 0.7], [0.3, 0.9], [0.1, 0.9]], status: "upcoming", holders: [], next: { companyName: "Tailspin", startDate: "2027-03-01" }, roomTypeId: null, classId: null },
+    { id: 4, name: "204", points: [[0.32, 0.7], [0.45, 0.7], [0.45, 0.9], [0.32, 0.9]], status: "available", holders: [], roomTypeId: null, classId: null },
+    { id: 5, name: "299", points: null, status: "occupied", holders: [{ companyName: "Adatum" }], roomTypeId: null, classId: null }
+  ];
+  const floor = { name: "Level 2", siteName: "Harbor Point" };
+  const kinds = { types: [{ id: 1, name: "Office", color: "#ff0000" }, { id: 2, name: "Lab", color: "#0000ff" }], classes: [{ id: 3, name: "Secure", color: "#00ff00" }], unclassified: { color: "#16a34a" } };
+  const wide = { type: "image/png", data: plainPng(60, 30) };
+  const make = (more = {}) => buildFloorPdf({ floor, plan: wide, offices, kinds, asOf: "2026-12-07", at: Date.UTC(2026, 11, 7), ...more });
+  const pdf = make().toString("latin1");
+  check("layout: a PDF of one page, turned the way the plan lies", pdf.startsWith("%PDF-1.7") && /\/Count 1 /.test(pdf) && /\/MediaBox \[0 0 792 612\]/.test(pdf) && /startxref\n\d+\n%%EOF\n$/.test(pdf));
+  check("layout: a tall plan turns it the other way, and the paper sets its size", /\/MediaBox \[0 0 612 792\]/.test(buildFloorPdf({ floor, plan: { type: "image/png", data: plainPng(30, 60) }, offices }).toString("latin1"))
+    && /\/MediaBox \[0 0 1224 792\]/.test(make({ paper: "tabloid" }).toString("latin1")) && /\/MediaBox \[0 0 2592 1728\]/.test(make({ paper: "large" }).toString("latin1")));
+  check("layout: the plan goes in as it was uploaded, a solid one without a second image", /\/Subtype \/Image \/Width 60 \/Height 30/.test(pdf) && !/\/SMask/.test(pdf) && /\/Plan Do/.test(pdf)
+    && /Predictor 15/.test(buildFloorPdf({ floor, plan: { type: "image/png", data: plainPng(60, 30, 2) }, offices }).toString("latin1")));
+  check("layout: the floor, its site and the day above the plan", pdf.includes("(Level 2) Tj") && pdf.includes("Tenants as of Dec 7, 2026) Tj") && pdf.includes("/Title (Level 2, Harbor Point: layout)"));
+  check("layout: each room's name and its companies over it", ["(201) Tj", "(Northwind Labs) Tj", "(Contoso Legal) Tj", "(Fabrikam \\(Design\\)) Tj", "(204) Tj"].every((s) => pdf.includes(s)));
+  check("layout: a room let from a later day says who and when", pdf.includes("(Tailspin) Tj") && pdf.includes("(from Mar 1, 2027) Tj"));
+  check("layout: every drawn room outlined, tinted by its availability", (pdf.match(/ h f Q/g) || []).length === 4 && (pdf.match(/ h S Q/g) || []).length === 4 && pdf.includes("0.15 0.39 0.92 rg") && /\/Tint << \/ca 0\.24 >>/.test(pdf));
+  check("layout: the key counts the rooms drawn", pdf.includes("(Occupied \\(2\\)) Tj") && pdf.includes("(Upcoming \\(1\\)) Tj") && pdf.includes("(Available \\(1\\)) Tj") && !pdf.includes("(Shared"));
+  check("layout: a tenant whose room isn't drawn is named under the plan", /\(Not drawn on the plan: 299 \\\(Adatum\\\)\.\) Tj/.test(pdf));
+  const byType = make({ colorBy: "type" }).toString("latin1");
+  const byClass = make({ colorBy: "classification" }).toString("latin1");
+  const bare = make({ colorBy: "none", roomNames: false }).toString("latin1");
+  check("layout: colored by room type or classification, with that key", byType.includes("1 0 0 rg") && byType.includes("(Office \\(2\\)) Tj") && byType.includes("(No type \\(2\\)) Tj") && !byType.includes("(Lab")
+    && byClass.includes("0 1 0 rg") && byClass.includes("(Classified: Secure \\(1\\)) Tj") && byClass.includes("(Unclassified \\(3\\)) Tj"));
+  check("layout: or outlines only, and without the rooms' own names", !/ h f Q/.test(bare) && (bare.match(/ h S Q/g) || []).length === 4 && !bare.includes("(Occupied") && !bare.includes("(201) Tj") && bare.includes("(Northwind Labs) Tj") && !bare.includes("(204) Tj"));
+  const byTenant = make({ colorBy: "tenant" }).toString("latin1");
+  check("layout: colored by tenant, each company's rooms in its own color", (byTenant.match(/ h f Q/g) || []).length === 2 && (byTenant.match(/ h S Q/g) || []).length === 4
+    && byTenant.includes("(Northwind Labs \\(1\\)) Tj") && byTenant.includes("(Several tenants \\(1\\)) Tj") && byTenant.includes("(No tenant \\(2\\)) Tj") && !byTenant.includes("(Adatum \\(") && !byTenant.includes("(Occupied"));
+
+  // A company's color: its own on every floor, and no two on a floor alike while there are colors left.
+  const held = (id, ...companies) => ({ id, holders: companies.map(([companyId, companyName]) => ({ companyId, companyName })) });
+  const n = PALETTE.length;
+  const up = tenantColors([held(1, [3, "Contoso Legal"]), held(2, [4, "Northwind Labs"]), held(3, [4, "Northwind Labs"]), held(4, [3, "Contoso Legal"], [4, "Northwind Labs"]), held(5)]);
+  const down = tenantColors([held(9, [4, "Northwind Labs"]), held(10, [20, "Fabrikam"])]);
+  check("tenant colors: one for each company, the same on every floor", up.tenants.map((t) => t.name).join() === "Contoso Legal,Northwind Labs" && up.tenants[0].color !== up.tenants[1].color
+    && up.rooms[2] === up.rooms[3] && up.rooms[2] === down.rooms[9] && up.tenants[1].rooms === 2);
+  check("tenant colors: a room several companies have, and one nobody has, are apart", up.several.rooms === 1 && up.rooms[4] === up.several.color && !PALETTE.includes(up.rooms[4]) && up.none.rooms === 1 && !(5 in up.rooms));
+  const clash = tenantColors([held(1, [2, "Adatum"]), held(2, [2 + n, "Tailspin"]), held(3, [3, "Contoso Legal"])]);
+  check("tenant colors: two that ask for the same color get different ones", new Set(Object.values(clash.rooms)).size === 3 && clash.rooms[1] === PALETTE[2] && clash.rooms[3] === PALETTE[3]);
+  const whole = [held(1, [2, "Adatum"]), held(2, [2 + n, "Tailspin"])];
+  check("tenant colors: part of a floor is colored as the whole floor is", tenantColors([whole[1]], whole).rooms[2] === tenantColors(whole).rooms[2] && tenantColors([whole[1]], whole).tenants.length === 1);
+  const crowd = tenantColors(Array.from({ length: n + 3 }, (_, i) => held(i + 1, [i + 1, `Company ${i + 1}`])));
+  check("tenant colors: more companies than colors still get one each", crowd.tenants.length === n + 3 && crowd.tenants.every((t) => PALETTE.includes(t.color)) && new Set(crowd.tenants.map((t) => t.color)).size === n);
+
+  let refused = [];
+  for (const more of [{ plan: null }, { paper: "a0" }, { colorBy: "mood" }, { plan: { type: "image/png", data: Buffer.concat([plainPng(4, 4).subarray(0, 40), Buffer.alloc(8)]) } }]) {
+    try { make(more); refused.push(null); } catch (error) { refused.push(error); }
+  }
+  check("layout: needs a plan it can read, and a paper and coloring it knows", refused.every((e) => e?.status === 400) && /Upload the floor's plan first/.test(refused[0].message) && /floor plan's PNG can't be read/.test(refused[3].message));
+
+  // Words go inside the outline: in an L-shaped room they keep to one of its arms.
+  const room = [[0, 0], [200, 0], [200, 60], [80, 60], [80, 220], [0, 220]];
+  const placed = placeWords(room, [{ text: "210", scale: 0.8 }, { text: "Northwind Labs", bold: true }], { max: 12, min: 3 });
+  check("layout: words are set inside the room's outline, as large as fits", placed.size > 6 && rectInside(room, placed.x - placed.width / 2, placed.y - placed.height / 2, placed.width, placed.height));
+  const narrow = placeWords([[0, 0], [70, 0], [70, 300], [0, 300]], [{ text: "Harbor Point Properties", bold: true }], { max: 12, min: 3 });
+  check("layout: a long name wraps before it shrinks", narrow.lines.length === 3 && narrow.size > 8 && narrow.width <= 70);
+  const tiny = placeWords([[0, 0], [6, 0], [6, 6], [0, 6]], [{ text: "Northwind", bold: true }], { max: 12, min: 3 });
+  check("layout: a room too small for its words has them at the smallest size", tiny.size === 3 && tiny.lines.length >= 1);
+}
 
 function client() {
   const jar = {};
@@ -33,7 +124,12 @@ function client() {
       jar[pair.slice(0, i)] = pair.slice(i + 1);
     }
     const type = res.headers.get("content-type") || "";
-    const data = type.includes("json") ? await res.json().catch(() => ({})) : { bytes: (await res.arrayBuffer()).byteLength, type };
+    let data;
+    if (type.includes("json")) data = await res.json().catch(() => ({}));
+    else {
+      const body = Buffer.from(await res.arrayBuffer());
+      data = { bytes: body.length, type, body, disposition: res.headers.get("content-disposition") || "" };
+    }
     if (data.csrfToken) csrf = data.csrfToken;
     return { status: res.status, data };
   }
@@ -388,6 +484,30 @@ async function main() {
   await letTo(comingUp, "2098-01-01", "2098-12-31");
   r = await freeInfo(comingUp.id);
   check("available: for a room let later, after that lease", r.status === "upcoming" && r.availableFrom === "2099-01-01");
+
+  // --- the layout as a PDF ---------------------------------------------------------------------------------
+  layoutPdfTests();
+  const sheet = (await manager.post("/api/floors", { siteId: harbor.id, name: "Mezzanine" })).data.floor;
+  check("layout PDF: needs the floor's plan", (await manager.get(`/api/floors/${sheet.id}/layout.pdf`)).status === 400);
+  await manager.put(`/api/floors/${sheet.id}/plan`, { dataUrl: `data:image/png;base64,${plainPng(80, 40).toString("base64")}` });
+  const suite = (await manager.post("/api/offices", { floorId: sheet.id, name: "S-1", sqft: 100, points: [[0.1, 0.1], [0.6, 0.1], [0.6, 0.8], [0.1, 0.8]] })).data.office;
+  await manager.post("/api/offices", { floorId: sheet.id, name: "S-2", sqft: 100, points: [[0.65, 0.1], [0.9, 0.1], [0.9, 0.8], [0.65, 0.8]] });
+  await manager.post(`/api/offices/${suite.id}/assignments`, { companyId: tenantCo.id, startDate: "2020-01-01" });
+  r = await lee.get(`/api/floors/${sheet.id}/layout.pdf`);
+  const sheetText = r.data.body ? r.data.body.toString("latin1") : "";
+  check("layout PDF: for anyone who sees facilities, with the tenants over their rooms", r.status === 200 && r.data.type === "application/pdf" && sheetText.startsWith("%PDF-") && sheetText.includes("(Rated Tenant) Tj") && sheetText.includes("(S-2) Tj") && sheetText.includes("(Mezzanine) Tj"),
+    `${r.status} ${(sheetText.match(/\([^)]*\) Tj/g) || []).join(" ")}`);
+  check("layout PDF: saved under the site, the floor and the day", /^attachment; filename="Harbor Point Mezzanine layout \d{4}-\d\d-\d\d\.pdf"/.test(r.data.disposition));
+  check("layout PDF: on the paper and with the coloring asked for", /\/MediaBox \[0 0 1224 792\]/.test((await manager.get(`/api/floors/${sheet.id}/layout.pdf?paper=tabloid&color=none&names=0`)).data.body.toString("latin1"))
+    && (await manager.get(`/api/floors/${sheet.id}/layout.pdf?paper=a0`)).status === 400 && (await manager.get(`/api/floors/${sheet.id}/layout.pdf?color=mood`)).status === 400);
+  r = await lee.get(`/api/floors/${sheet.id}`);
+  const tint = r.data.tenantColors;
+  check("floor plan: a color for each company with a room on the floor", tint.tenants.length === 1 && tint.tenants[0].name === "Rated Tenant" && tint.tenants[0].rooms === 1 && PALETTE.includes(tint.tenants[0].color)
+    && tint.rooms[suite.id] === tint.tenants[0].color && Object.keys(tint.rooms).length === 1 && tint.none.rooms === 1 && tint.several.rooms === 0, JSON.stringify(tint));
+  const tinted = (await lee.get(`/api/floors/${sheet.id}/layout.pdf?color=tenant`)).data.body.toString("latin1");
+  check("layout PDF: colored by tenant", tinted.includes("(Rated Tenant \\(1\\)) Tj") && tinted.includes("(No tenant \\(1\\)) Tj") && (tinted.match(/ h f Q/g) || []).length === 1);
+  check("layout PDF: not for the front desk, nor a floor at a site the account can't see", (await desk.get(`/api/floors/${sheet.id}/layout.pdf`)).status === 403 && (await harborManager.get(`/api/floors/${riverFloor.id}/layout.pdf`)).status === 404);
+  check("layout PDF: downloads are logged", (await admin.get("/api/audit?action=floor.layout_pdf")).data.entries.some((e) => /Harbor Point: Mezzanine/.test(JSON.stringify(e))));
 
   check("floors: deleted with their offices", (await manager.del(`/api/floors/${level1.id}`)).status === 200 && (await manager.get(`/api/offices/${o101.id}`)).status === 404);
   check("audit: assignments are logged", (await admin.get("/api/audit?action=office.assign")).data.entries.some((e) => /Acme from 2020-01-01/.test(e.detail)));

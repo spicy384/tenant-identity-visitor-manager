@@ -13,6 +13,8 @@
  */
 const express = require("express");
 const { STATUSES } = require("./facilities");
+const { buildFloorPdf } = require("./floor-pdf");
+const { tenantColors } = require("./tenant-colors");
 const { dayWords, shiftDay } = require("./leases");
 
 function fail(status, message) {
@@ -71,11 +73,12 @@ function createFacilityRoutes({ access, facilities, leases, directory, sites, au
     res.json({ floors: facilities.listFloors({ ...scoped(req), siteId: siteParam(req, req.query.site || req.query.siteId) }) });
   });
 
-  /** A floor with its offices, as the plan shows them. */
+  /** A floor with its offices, as the plan shows them, and a color for each company with a room on it (the plan colored by tenant). */
   router.get("/api/floors/:id", readFacilities, (req, res) => {
     const floor = facilities.getFloor(idOf(req), scoped(req));
     if (!floor) throw fail(404, "No such floor, or not at your sites.");
-    res.json({ floor, offices: facilities.listOffices({ ...scoped(req), floorId: floor.id }) });
+    const offices = facilities.listOffices({ ...scoped(req), floorId: floor.id });
+    res.json({ floor, offices, tenantColors: tenantColors(offices) });
   });
 
   router.post("/api/floors", editFacilities, (req, res) => {
@@ -113,6 +116,28 @@ function createFacilityRoutes({ access, facilities, leases, directory, sites, au
     const floor = facilities.setScale(idOf(req), req.body || {}, scoped(req));
     auditFrom(req, "floor.scale", `${floor.siteName}: ${floor.name}`, floor.scale ? `${floor.scale.line.feet} ft line; the plan is ${Math.round(floor.scale.feet)} ft across` : "cleared");
     res.json({ ok: true, floor });
+  });
+
+  /**
+   * The floor's layout as a PDF: its plan with each room outlined and named, and who has it
+   * today. ?paper=letter|tabloid|large, ?color=status|type|classification|tenant|none (as the plan's
+   * Color by), ?names=0 leaves the rooms' own names off.
+   */
+  router.get("/api/floors/:id/layout.pdf", readFacilities, (req, res) => {
+    const { floor, plan, offices, kinds, asOf } = facilities.layout(idOf(req), scoped(req));
+    const paper = String(req.query.paper || "letter");
+    const colorBy = String(req.query.color || "status");
+    const data = buildFloorPdf({ floor, plan, offices, kinds, asOf, paper, colorBy, roomNames: req.query.names !== "0" });
+    auditFrom(req, "floor.layout_pdf", `${floor.siteName}: ${floor.name}`, `${paper} paper`);
+    const name = `${floor.siteName} ${floor.name} layout ${asOf}.pdf`.replace(/[\\/:*?"<>|]+/g, " ").replace(/\s+/g, " ").trim();
+    res.set({
+      "Content-Type": "application/pdf",
+      "Content-Length": String(data.length),
+      "Content-Disposition": `attachment; filename="${name.replace(/[^ -~]/g, "_")}"; filename*=UTF-8''${encodeURIComponent(name)}`,
+      "X-Content-Type-Options": "nosniff",
+      "Cache-Control": "private, no-store"
+    });
+    res.end(data);
   });
 
   router.get("/api/floor-plans/:ref", readFacilities, (req, res) => {

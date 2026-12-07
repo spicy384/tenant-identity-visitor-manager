@@ -524,6 +524,17 @@ function createFacilities({ db, sites, directory, now = Date.now }) {
     return getFloor(id);
   }
 
+  /**
+   * What a floor's layout is drawn from (floor-pdf.js): the floor, its plan's picture (null
+   * without one), its rooms with who has each today, the colors of room types and
+   * classifications, and that day at its site.
+   */
+  function layout(id, { scope = null } = {}) {
+    const floor = mustFloor(id, scope);
+    const r = raw.prepare("SELECT plan, plan_type FROM floors WHERE id = ?").get(floor.id);
+    return { floor, plan: r.plan ? { type: r.plan_type, data: r.plan } : null, offices: listOffices({ scope, floorId: floor.id }), kinds: roomKinds(), asOf: todayAt(floor.siteId) };
+  }
+
   /** The image behind a plan ref, when its floor is at one of the caller's sites; else null. */
   function planImage(ref, { scope = null } = {}) {
     if (!REF_RE.test(String(ref || ""))) return null;
@@ -1096,7 +1107,7 @@ function createFacilities({ db, sites, directory, now = Date.now }) {
 
   return {
     todayAt, rates, siteRate, companyRate, effectiveRate, rentOf, setSiteRates, setCompanyRates, leaseRates, setLeaseRates, rateWords,
-    listFloors, getFloor, createFloor, updateFloor, removeFloor, setPlan, clearPlan, setScale, planImage,
+    listFloors, getFloor, createFloor, updateFloor, removeFloor, setPlan, clearPlan, setScale, planImage, layout,
     listOffices, getOffice, createOffice, updateOffice, removeOffice, updateMany, removeMany,
     getAssignment, assign, assignMany, updateAssignment, removeAssignment,
     forCompany, summary, heldBy,
