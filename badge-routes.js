@@ -331,7 +331,8 @@ function createBadgeRoutes({ access, badges, allotments, clearance, templates, e
     let badge;
     let from;
     transaction(() => {
-      ({ badge, from } = badges.takeBack(positiveInt(req.params.id), { outcome: req.body?.outcome || "returned", note: req.body?.note }, { by: staffName(req), sites: req.ctx.sites }));
+      // { leftVisitId }: the visit its visitor left, entered after the fact; the badge is back as of then.
+      ({ badge, from } = badges.takeBack(positiveInt(req.params.id), { outcome: req.body?.outcome || "returned", note: req.body?.note, leftVisitId: positiveInt(req.body?.leftVisitId) }, { by: staffName(req), sites: req.ctx.sites }));
       // A lost tenant badge still counts against its company's allotment.
       if (req.body?.outcome === "lost" && allotments) allotments.recordLost(badge, from, { by: staffName(req) });
     });
@@ -555,14 +556,22 @@ function createBadgeRoutes({ access, badges, allotments, clearance, templates, e
     // A badge entered on a visit after the fact, or its number corrected, changes the entry: it says why ({ reason }).
     const reason = String(req.body?.reason ?? "").trim().replace(/\s+/g, " ").slice(0, 500);
     if (reason.length < 5) throw fail(400, "Give the reason for the change.");
+    // The badge is on record with an earlier visitor after they left (refused with code "badge_back_later"):
+    // { backWhenLeft: true } says it was back when they left, and its return moves to then.
+    const backWhenLeft = req.body?.backWhenLeft === true;
+    const returnMoved = (moved) => {
+      if (moved) auditFrom(req, "badge.return_corrected", badge.label, `back from ${moved.holder}: ${moved.from ? new Date(moved.from).toISOString() : "still out"} -> ${new Date(moved.to).toISOString()}, when they left by the visit log; said while entering it for ${name}'s visit ${visit.id}. Reason: ${reason}`);
+    };
     // The wrong number was recorded ({ replace: true }): the visit's badge becomes this one, for the same time.
     if (req.body?.replace === true) {
       let right;
       let from;
+      let moved;
       transaction(() => {
-        ({ badge: right, from } = badges.correctVisitBadge(visit.id, badge.id, { sites: req.ctx.sites, levelNames: seesLevels(req) }));
+        ({ badge: right, from, moved } = badges.correctVisitBadge(visit.id, badge.id, { sites: req.ctx.sites, levelNames: seesLevels(req), by: staffName(req), backWhenLeft }));
         visitors.logVisitChange(visit.id, { field: "badge", from, to: right.label, reason, by: staffName(req) });
       });
+      returnMoved(moved);
       auditFrom(req, "visit.badge_corrected", name, `${visit.siteName}, visit ${visit.id}: badge ${from} -> ${right.label}${reason ? `. Reason: ${reason}` : ""}`);
       return res.json({ ok: true, badge: badgeOut(req, right), corrected: true, from });
     }
@@ -572,8 +581,12 @@ function createBadgeRoutes({ access, badges, allotments, clearance, templates, e
       visitors.logVisitChange(visit.id, { field: "badge", from: null, to: given.label, reason, by: staffName(req) });
       return res.json({ ok: true, badge: badgeOut(req, given), recorded: false });
     }
-    badges.recordForVisit(badge.id, visit.id, { by: staffName(req), sites: req.ctx.sites });
-    visitors.logVisitChange(visit.id, { field: "badge", from: null, to: badge.label, reason, by: staffName(req) });
+    let moved;
+    transaction(() => {
+      ({ moved } = badges.recordForVisit(badge.id, visit.id, { by: staffName(req), sites: req.ctx.sites, backWhenLeft }));
+      visitors.logVisitChange(visit.id, { field: "badge", from: null, to: badge.label, reason, by: staffName(req) });
+    });
+    returnMoved(moved);
     auditFrom(req, "visit.badge_recorded", name, `badge ${badge.label}, recorded after the visit (${visit.siteName}, arrived ${new Date(visit.checkedInAt).toISOString()}). Reason: ${reason}`);
     return res.json({ ok: true, badge: badgeOut(req, badges.get(badge.id)), recorded: true });
   });

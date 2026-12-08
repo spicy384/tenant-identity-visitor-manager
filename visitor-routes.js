@@ -222,6 +222,11 @@ function createVisitorRoutes({ access, visitors, directory, kiosks, clock, admin
     const fmt = (ms) => (ms ? new Intl.DateTimeFormat("en-US", { timeZone: timeZone || undefined, dateStyle: "medium", timeStyle: "short" }).format(ms) : "not checked out");
     const what = changes.map((c) => `${c.field === "in" ? "arrived" : "left"} ${fmt(c.from)} -> ${fmt(c.to)}`).join("; ");
     auditFrom(req, "visit.times_corrected", `${visit.visitor.firstName} ${visit.visitor.lastName}`, `${visit.siteName}, visit ${visit.id}: ${what}. Reason: ${reason}`);
+    // They left earlier than was on record: the badge handed in as they were checked out came back then, and is free from then.
+    const left = changes.find((c) => c.field === "out" && c.from && c.to && c.to < c.from);
+    for (const b of left && badges ? badges.returnFollowsVisit(visit.id, left) : []) {
+      auditFrom(req, "badge.return_corrected", b.label, `back from ${visit.visitor.firstName} ${visit.visitor.lastName}: ${fmt(b.from)} -> ${fmt(b.to)}, with the corrected time they left (visit ${visit.id})`);
+    }
     const closed = changes.some((c) => c.field === "out" && c.from === null);
     return closed && badges && access.canEditBadges(req.ctx) ? badges.outForVisit(visit).map((b) => ({ id: b.id, label: b.label })) : [];
   }

@@ -1715,7 +1715,8 @@ function jsonErrors(error, req, res, next) { // eslint-disable-line no-unused-va
   const status = Number(error.status) || (error.type === "entity.too.large" ? 413 : 500);
   if (status >= 500 && !error.status) console.error(`request failed: ${error.stack || error.message}`);
   if (res.headersSent) return;
-  res.status(status).json({ error: status >= 500 && !error.status ? "Internal error." : error.message });
+  // A refusal the page can offer a way past says which it is: { code, ... } beside the words.
+  res.status(status).json({ error: status >= 500 && !error.status ? "Internal error." : error.message, ...(error.status && error.extra ? error.extra : {}) });
 }
 app.use(jsonErrors);
 kioskApp.use(jsonErrors);

@@ -132,6 +132,27 @@ function detailsChangedMark(v, open) {
 }
 
 /**
+ * Enters or corrects a visit's badge (POST /api/visits/:id/badge-record). A badge on record
+ * with an earlier visitor after that visitor left (it was taken back late, or their leaving
+ * time was corrected since) is asked about: was it back when they left? Yes moves its return
+ * to then and enters the badge; no leaves everything as it was.
+ */
+async function postVisitBadge(visitId, body) {
+  const send = (more = {}) => api(`/api/visits/${visitId}/badge-record`, { method: "POST", body: { ...body, ...more } });
+  try {
+    return await send();
+  } catch (error) {
+    const d = error.data;
+    if (d?.code !== "badge_back_later") throw error;
+    const onRecord = d.returnedAt ? `as taken back (${fmtDateTime(d.returnedAt)}) after` : "as still out with them, though";
+    const yes = await confirmDialog(`Badge ${d.badge} was ${d.holder}'s before this. It is on record ${onRecord} the visit log says they left (${fmtDateTime(d.leftAt)}). Answer yes to move its return to when they left and enter the badge for this visit.`,
+      { title: `Was badge ${d.badge} back when ${d.holder} left?`, confirmLabel: "Yes, it was back then" });
+    if (!yes) throw new Error(`Badge ${d.badge} wasn't entered: it is on record with ${d.holder} for that time.`);
+    return send({ backWhenLeft: true });
+  }
+}
+
+/**
  * Enters the badge a visitor had on a visit, when none was recorded at the time: for a visit
  * that has ended, recorded for its time (and refused if it was with someone else then); for one
  * still open, given to them now. Resolves true when it was entered.
@@ -151,7 +172,7 @@ async function recordVisitBadge(v) {
     ],
     submitLabel: ended ? "Record the badge" : "Give the badge",
     onSubmit: async (values) => {
-      const r = await api(`/api/visits/${v.id}/badge-record`, { method: "POST", body: { number: values.number, facilityCode: values.facilityCode || null, reason: values.reason } });
+      const r = await postVisitBadge(v.id, { number: values.number, facilityCode: values.facilityCode || null, reason: values.reason });
       toast(r.recorded ? `Badge ${r.badge.label} recorded for the visit.` : `Badge ${r.badge.label} given to ${name}.`);
       return true;
     }
@@ -322,7 +343,7 @@ async function openVisitEntry(row) {
       }
       if (badgeChanged) {
         try {
-          await api(`/api/visits/${v.id}/badge-record`, { method: "POST", body: { number: typed, replace: Boolean(onRecord), reason: values.reason } });
+          await postVisitBadge(v.id, { number: typed, replace: Boolean(onRecord), reason: values.reason });
         } catch (error) {
           throw new Error(savedSome ? `The other changes were saved, but not the badge: ${error.message}` : error.message);
         }

@@ -95,7 +95,8 @@ async function settleBadgesAfterVisit(v, badges) {
   const name = visitorName(v.visitor);
   const answers = (await badgeReturnDialog(name, badges, { leaving: false })) || [];
   const back = answers.filter((a) => a.returned);
-  for (const a of back) await api(`/api/badges/${a.id}/return`, { method: "POST", body: { outcome: "returned" } });
+  // Back as of when they left (the corrected time), not as of now: the badge was free from then.
+  for (const a of back) await api(`/api/badges/${a.id}/return`, { method: "POST", body: { outcome: "returned", leftVisitId: v.id } });
   const said = badges.map((b) => ({ ...b, returned: back.some((a) => a.id === b.id) }));
   toast(badgeReturnText(said));
   refreshCounts();

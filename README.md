@@ -309,7 +309,16 @@ The design and decisions are in [PLAN.md](PLAN.md).
   for those who also give badges out: with none on record, a number records the badge they
   had (or gives it to them now, if they are still here); with one on record, changing it
   corrects a number recorded wrong, and the visit then had the other badge all along, for the
-  same time. A badge that was with someone else then is refused. Everyone else who sees visits opens it
+  same time. A badge that was with someone else then is refused. **A badge handed on** is the
+  exception: a visitor left, was checked out hours late, and their badge had gone to the next
+  visitor by then. Correcting when the first visitor left moves the return of the badge
+  handed in at their check-out (taken back within a quarter of an hour of it) to the
+  corrected time, so the badge is free from then. A badge on record with them for longer
+  than the log says they stayed (taken back later still, or still out) is asked about when
+  it is entered for the next visitor: **was it back when they left?** Yes moves its return to
+  when they left and enters the badge; no changes nothing. A corrected time that checks a
+  visitor out, with the badge then said to be returned, has it back as of that time, not as
+  of now. Each moved return is in the audit log. Everyone else who sees visits opens it
   to read. A visit moved to another site is noted against the events its visitor was expected
   at there that day, and no longer against the old site's; someone still in the building
   can't be moved to a site where another visit of theirs is open. Every change needs a reason (comments are the exception: they are added without one). Each change is in the

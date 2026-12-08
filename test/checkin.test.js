@@ -653,6 +653,130 @@ async function main() {
   check("times: changing a time they had left at asks nothing", r.status === 200 && r.data.badgesOut.length === 0);
   await desk.post(`/api/badges/${outA.id}/return`);
 
+  // --- a badge handed on after its visitor left, who was checked out late --------------------------------
+  const pause = (ms = 40) => new Promise((done) => { setTimeout(done, ms); });
+  const comer = async (first) => {
+    const person = (await desk.post("/api/visitors", { firstName: first, lastName: "Handover", organization: "Relay Co", citizenship: "US" })).data.visitor;
+    return (await desk.post("/api/checkins", { visitorId: person.id, siteId: site.id, hostId: host.id, purpose: "Audit", idType: "Passport" })).data.visit;
+  };
+  const relayBadge = async (number) => (await security.post("/api/badges", { number, type: "visitor" })).data.badge;
+  const trailOf = async (badge) => { const d = (await desk.get(`/api/badges/${badge.id}`)).data; return d.history || d.badge.history || []; };
+  const enter = (visit, number, more = {}) => desk.post(`/api/visits/${visit.id}/badge-record`, { number, reason: "Given at the desk, not entered", ...more });
+  const returnCorrected = async (label) => (await admin.get("/api/audit?action=badge.return_corrected")).data.entries.filter((e) => e.target === label);
+
+  // Handed in at a check-out done hours late: correcting when they left frees the badge from then.
+  const relay = await relayBadge("V-RELAY");
+  let earlier = await comer("Ann");
+  await desk.post(`/api/visits/${earlier.id}/badge`, { badgeId: relay.id });
+  await pause();
+  const annLeft = Date.now();
+  await pause();
+  let later = await comer("Ben");
+  await desk.post(`/api/visits/${later.id}/badge-not-needed`);
+  await pause();
+  await desk.post(`/api/visits/${earlier.id}/checkout`, { badges: [{ id: relay.id, returned: true }] });
+  await pause();
+  await desk.post(`/api/visits/${later.id}/checkout`);
+  r = await enter(later, "V-RELAY");
+  check("handover: a badge on record with the visitor before, until after the next arrived, is refused", r.status === 409 && /was with Ann Handover then/.test(r.data.error) && !r.data.code, JSON.stringify(r.data));
+  r = await desk.put(`/api/visits/${earlier.id}/times`, { checkedOutAt: annLeft, reason: "Left earlier; checked out late" });
+  let trail = await trailOf(relay);
+  check("handover: correcting when they left moves the return of the badge handed in at their check-out", r.status === 200 && trail[0].holderName === "Ann Handover" && trail[0].returnedAt === annLeft, JSON.stringify(trail[0]));
+  check("handover: that move is in the audit log", (await returnCorrected("V-RELAY")).some((e) => /back from Ann Handover/.test(e.detail) && /corrected time they left/.test(e.detail)));
+  r = await enter(later, "V-RELAY");
+  trail = await trailOf(relay);
+  check("handover: the badge is then entered for the visitor it was given to next", r.status === 200 && r.data.recorded === true && trail[0].holderName === "Ben Handover" && trail[0].assignedAt === later.checkedInAt && trail[1].returnedAt === annLeft, JSON.stringify(trail.slice(0, 2)));
+
+  // Taken back long after they left (not at their check-out): the page is told, so it can ask.
+  const relay2 = await relayBadge("V-RELAY-2");
+  earlier = await comer("Cal");
+  await desk.post(`/api/visits/${earlier.id}/badge`, { badgeId: relay2.id });
+  await pause();
+  const calLeft = Date.now();
+  await pause();
+  later = await comer("Dee");
+  await desk.post(`/api/visits/${later.id}/badge-not-needed`);
+  await pause();
+  await desk.post(`/api/visits/${earlier.id}/checkout`, { badges: [{ id: relay2.id, returned: false }] });
+  await pause();
+  await desk.post(`/api/visits/${later.id}/checkout`);
+  await desk.put(`/api/visits/${earlier.id}/times`, { checkedOutAt: calLeft, reason: "Left earlier; checked out late" });
+  await desk.post(`/api/badges/${relay2.id}/return`);
+  check("handover: a badge taken back long after stays as it was when the time is corrected", (await trailOf(relay2))[0].returnedAt > calLeft && !(await returnCorrected("V-RELAY-2")).length);
+  r = await enter(later, "V-RELAY-2");
+  check("handover: back later than they left: refused, saying so and when", r.status === 409 && r.data.code === "badge_back_later" && r.data.badge === "V-RELAY-2" && r.data.holder === "Cal Handover" && r.data.leftAt === calLeft && r.data.returnedAt > calLeft, JSON.stringify(r.data));
+  check("handover: nothing changed by the refusal", (await trailOf(relay2)).length === 1 && (await trailOf(relay2))[0].returnedAt > calLeft);
+  r = await enter(later, "V-RELAY-2", { backWhenLeft: true });
+  trail = await trailOf(relay2);
+  check("handover: said to be back when they left, its return moves there and the badge is entered", r.status === 200 && r.data.recorded === true && trail[0].holderName === "Dee Handover" && trail[0].assignedAt === later.checkedInAt
+    && trail[1].holderName === "Cal Handover" && trail[1].returnedAt === calLeft, JSON.stringify(trail.slice(0, 2)));
+  check("handover: and that is in the audit log, with the visit it was said for", (await returnCorrected("V-RELAY-2")).some((e) => /back from Cal Handover/.test(e.detail) && /Dee Handover's visit/.test(e.detail)));
+
+  // Still out with a visitor who has left, and the next one was waiting when they did: theirs from then.
+  const relay3 = await relayBadge("V-RELAY-3");
+  earlier = await comer("Eve");
+  await desk.post(`/api/visits/${earlier.id}/badge`, { badgeId: relay3.id });
+  await pause();
+  later = await comer("Fay");
+  await desk.post(`/api/visits/${later.id}/badge-not-needed`);
+  await pause();
+  const eveLeft = Date.now();
+  await pause();
+  await desk.post(`/api/visits/${earlier.id}/checkout`, { badges: [{ id: relay3.id, returned: false }] });
+  await pause();
+  await desk.post(`/api/visits/${later.id}/checkout`);
+  await desk.put(`/api/visits/${earlier.id}/times`, { checkedOutAt: eveLeft, reason: "Left earlier; checked out late" });
+  r = await enter(later, "V-RELAY-3");
+  check("handover: still out with someone who has left: asked about as well", r.status === 409 && r.data.code === "badge_back_later" && r.data.returnedAt === null && r.data.leftAt === eveLeft, JSON.stringify(r.data));
+  r = await enter(later, "V-RELAY-3", { backWhenLeft: true });
+  trail = await trailOf(relay3);
+  check("handover: it is taken back as of when they left, and the next has it from then", r.status === 200 && trail[0].holderName === "Fay Handover" && trail[0].assignedAt === eveLeft && trail[1].returnedAt === eveLeft
+    && trail[1].note === "Back when they left, per the visit log" && !(await desk.get(`/api/badges/${relay3.id}`)).data.badge.holder, JSON.stringify(trail.slice(0, 2)));
+
+  // The wrong number on the next visitor's entry, corrected to the badge that was handed on.
+  const relay4 = await relayBadge("V-RELAY-4");
+  const wrong = await relayBadge("V-RELAY-X");
+  earlier = await comer("Gil");
+  await desk.post(`/api/visits/${earlier.id}/badge`, { badgeId: relay4.id });
+  await pause();
+  const gilLeft = Date.now();
+  await pause();
+  later = await comer("Hal");
+  await desk.post(`/api/visits/${later.id}/badge`, { badgeId: wrong.id });
+  await pause();
+  await desk.post(`/api/visits/${earlier.id}/checkout`, { badges: [{ id: relay4.id, returned: false }] });
+  await desk.put(`/api/visits/${earlier.id}/times`, { checkedOutAt: gilLeft, reason: "Left earlier; checked out late" });
+  r = await enter(later, "V-RELAY-4", { replace: true });
+  check("handover: correcting a number to a badge handed on asks the same", r.status === 409 && r.data.code === "badge_back_later" && r.data.holder === "Gil Handover", JSON.stringify(r.data));
+  r = await enter(later, "V-RELAY-4", { replace: true, backWhenLeft: true });
+  trail = await trailOf(relay4);
+  check("handover: and corrects it once that is said", r.status === 200 && r.data.corrected === true && trail[0].holderName === "Hal Handover" && trail[1].returnedAt === gilLeft, JSON.stringify(trail.slice(0, 2)));
+  await desk.post(`/api/visits/${later.id}/checkout`, { badges: [{ id: relay4.id, returned: true }] });
+
+  // A corrected time checks them out, and the badge they still had is said to be back: back as of then.
+  const relay5 = await relayBadge("V-RELAY-5");
+  earlier = await comer("Ida");
+  await desk.post(`/api/visits/${earlier.id}/badge`, { badgeId: relay5.id });
+  await pause();
+  const idaLeft = Date.now();
+  await pause();
+  r = await desk.put(`/api/visits/${earlier.id}/times`, { checkedOutAt: idaLeft, reason: "Left without checking out" });
+  check("handover: a corrected time that checks them out names the badge", r.status === 200 && r.data.badgesOut.length === 1 && r.data.badgesOut[0].id === relay5.id);
+  await desk.post(`/api/badges/${relay5.id}/return`, { outcome: "returned", leftVisitId: earlier.id });
+  check("handover: said then to be back, it is back as of when they left", (await trailOf(relay5))[0].returnedAt === idaLeft, JSON.stringify((await trailOf(relay5))[0]));
+  // Someone who hasn't left is never taken to have handed a badge back.
+  const relay6 = await relayBadge("V-RELAY-6");
+  earlier = await comer("Jo");
+  await desk.post(`/api/visits/${earlier.id}/badge`, { badgeId: relay6.id });
+  await pause();
+  later = await comer("Kit");
+  await desk.post(`/api/visits/${later.id}/badge-not-needed`);
+  await pause();
+  await desk.post(`/api/visits/${later.id}/checkout`);
+  r = await enter(later, "V-RELAY-6", { backWhenLeft: true });
+  check("handover: a badge with a visitor who is still here stays theirs, whatever is said", r.status === 409 && !r.data.code && /was with Jo Handover then/.test(r.data.error) && (await desk.get(`/api/badges/${relay6.id}`)).data.badge.holder?.name === "Jo Handover", JSON.stringify(r.data));
+  await desk.post(`/api/visits/${earlier.id}/checkout`, { badges: [{ id: relay6.id, returned: true }] });
+
   // --- badges kept for several visitors, and given to someone else while they're away -----------------
   const rsv = (await security.post("/api/badges", { number: "RSV-1", type: "visitor" })).data.badge;
   const rsv2 = (await security.post("/api/badges", { number: "RSV-2", type: "visitor" })).data.badge;

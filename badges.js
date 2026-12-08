@@ -23,9 +23,11 @@ const TYPES = ["personnel", "tenant", "visitor"];
 const TYPE_LABELS = { personnel: "Personnel", tenant: "Tenant", visitor: "Visitor" };
 const STATUSES = ["active", "lost", "retired"];
 
-function fail(status, message) {
+/** An error for the caller: `extra` ({ code, ... }) goes to the page with it, for a refusal it can offer a way past. */
+function fail(status, message, extra = null) {
   const error = new Error(message);
   error.status = status;
+  if (extra) error.extra = extra;
   return error;
 }
 
@@ -39,6 +41,10 @@ const badgeLabel = (facilityCode, number) => (facilityCode ? `${facilityCode}-${
 
 // The note on a badge recorded for a visit after it ended.
 const RECORDED_NOTE = "Recorded after the visit";
+// A badge still out with a visitor who, the log says, had left when it was given to the next one.
+const BACK_WHEN_LEFT_NOTE = "Back when they left, per the visit log";
+// A badge taken back this close to its visitor's check-out was handed in as they left.
+const WITH_CHECKOUT = 15 * 60 * 1000;
 
 function createBadges({ db, clearance, now = Date.now }) {
   const raw = db.raw;
@@ -541,11 +547,41 @@ function createBadges({ db, clearance, now = Date.now }) {
   }
 
   /**
+   * When the visitor a badge was with (`clash`, a badge_assignments row) left, per the visit
+   * log, if the badge is on record as theirs for longer: back later than that, or still out.
+   * Null for anyone else, and when they hadn't left by `before`.
+   */
+  function leftBefore(clash, before) {
+    if (clash.holder_kind !== "visitor" || !clash.visit_id) return null;
+    const left = raw.prepare("SELECT checked_out_at FROM visits WHERE id = ?").get(clash.visit_id)?.checked_out_at;
+    return left && left >= clash.assigned_at && left <= before && (clash.returned_at === null || clash.returned_at > left) ? left : null;
+  }
+
+  /** The refusal for a badge on record with a visitor after they left: the page asks whether it was back by then. */
+  function backLater(badge, clash, leftAt) {
+    return fail(409, `Badge ${badge.label} is on record with ${clash.holder_name} until after they left, so it can't be recorded for this visit. If it was back when they left, say so and it is.`,
+      { code: "badge_back_later", badge: badge.label, holder: clash.holder_name, leftAt, returnedAt: clash.returned_at });
+  }
+
+  /** Moves a badge's return to when its visitor left (taking it back, if it was still out). */
+  function backWhenTheyLeft(clash, leftAt, by) {
+    raw.prepare("UPDATE badge_assignments SET returned_at = ?, returned_by = coalesce(returned_by, ?), outcome = coalesce(outcome, 'returned'), note = CASE WHEN returned_at IS NULL THEN ? ELSE note END WHERE id = ?")
+      .run(leftAt, by, BACK_WHEN_LEFT_NOTE, clash.id);
+    return { holder: clash.holder_name, from: clash.returned_at, to: leftAt };
+  }
+
+  /**
    * Records the visitor badge a visitor had on a visit that has ended, when it wasn't recorded
    * at the time: held from their arrival to when they left, and back. Refused when the visit
    * has a badge already, or the badge was with someone else at any time during it.
+   *
+   * A badge on record with an earlier visitor after that visitor left (it was taken back late,
+   * or their leaving time was corrected since) is refused with code "badge_back_later";
+   * `backWhenLeft` says it was back when they left: its return moves to then, and this visitor
+   * has it from then if they had arrived already. Returns { badge, moved ({ holder, from, to }
+   * or null) }.
    */
-  function recordForVisit(badgeId, visitId, { by = null, sites = null } = {}) {
+  function recordForVisit(badgeId, visitId, { by = null, sites = null, backWhenLeft = false } = {}) {
     const badge = get(badgeId, { sites });
     if (!badge) throw fail(404, "No such badge.");
     if (badge.type !== "visitor") throw fail(400, `Badge ${badge.label} is a ${TYPE_LABELS[badge.type].toLowerCase()} badge; visitors get visitor badges.`);
@@ -554,25 +590,43 @@ function createBadges({ db, clearance, now = Date.now }) {
     if (!visit) throw fail(404, "No such visit.");
     if (!visit.checked_out_at) throw fail(409, "They're still here: give them the badge instead.");
     if (raw.prepare("SELECT 1 FROM badge_assignments WHERE visit_id = ?").get(visit.id)) throw fail(409, "This visit has a badge recorded already.");
-    const clash = raw.prepare(`SELECT holder_kind, holder_id, holder_name, assigned_at, returned_at FROM badge_assignments
-      WHERE badge_id = ? AND assigned_at < ? AND (returned_at IS NULL OR returned_at > ?) ORDER BY assigned_at LIMIT 1`).get(badge.id, visit.checked_out_at, visit.checked_in_at);
+    const inTheWay = (from, notId = 0) => raw.prepare(`SELECT id, holder_kind, holder_id, holder_name, visit_id, assigned_at, returned_at FROM badge_assignments
+      WHERE badge_id = ? AND id != ? AND assigned_at < ? AND (returned_at IS NULL OR returned_at > ?) ORDER BY assigned_at LIMIT 1`).get(badge.id, notId, visit.checked_out_at, from);
+    const withThem = (c) => fail(409, `Badge ${badge.label} was with ${c.holder_name} then, so it can't have been this visitor's. Check the number.`);
+    let start = visit.checked_in_at;
+    const clash = inTheWay(start);
     // Still theirs from an earlier visit: recorded there already.
     if (clash && clash.holder_kind === "visitor" && clash.holder_id === visit.visitor_id) throw fail(409, `${clash.holder_name} had badge ${badge.label} then already: it was given to them on an earlier visit${clash.returned_at ? "" : " and hasn't been taken back"}.`);
-    if (clash) throw fail(409, `Badge ${badge.label} was with ${clash.holder_name} then, so it can't have been this visitor's. Check the number.`);
-    raw.prepare(`INSERT INTO badge_assignments (badge_id, holder_kind, holder_id, holder_name, holder_company, visit_id, assigned_at, assigned_by, returned_at, returned_by, outcome, note)
-      VALUES (?, 'visitor', ?, ?, ?, ?, ?, ?, ?, ?, 'returned', ?)`)
-      .run(badge.id, visit.visitor_id, `${visit.first_name} ${visit.last_name}`, visit.organization || null, visit.id, visit.checked_in_at, by, visit.checked_out_at, by, RECORDED_NOTE);
-    return badge;
+    let moved = null;
+    if (clash) {
+      // With an earlier visitor who, the log says, had left before this one did: was it back when they left?
+      const leftAt = leftBefore(clash, visit.checked_out_at - 1);
+      if (leftAt === null) throw withThem(clash);
+      if (!backWhenLeft) throw backLater(badge, clash, leftAt);
+      start = Math.max(start, leftAt);
+      const other = inTheWay(start, clash.id);
+      if (other) throw withThem(other);
+      moved = { clash, leftAt };
+    }
+    db.transaction(() => {
+      if (moved) moved = backWhenTheyLeft(moved.clash, moved.leftAt, by);
+      raw.prepare(`INSERT INTO badge_assignments (badge_id, holder_kind, holder_id, holder_name, holder_company, visit_id, assigned_at, assigned_by, returned_at, returned_by, outcome, note)
+        VALUES (?, 'visitor', ?, ?, ?, ?, ?, ?, ?, ?, 'returned', ?)`)
+        .run(badge.id, visit.visitor_id, `${visit.first_name} ${visit.last_name}`, visit.organization || null, visit.id, start, by, visit.checked_out_at, by, RECORDED_NOTE);
+    });
+    return { badge, moved };
   }
 
   /**
    * Corrects which visitor badge a visit had, when the wrong number was recorded: the visit's
    * badge becomes `badgeId`, for the same time, as if it had been the one all along. Refused
    * when the visit has no badge (or several), when the badge was with someone else at any time
-   * during it, and, while they still have it, when it is one they may not hold. Returns
-   * { badge, from (the label recorded before) }.
+   * during it, and, while they still have it, when it is one they may not hold. A badge on
+   * record with an earlier visitor after that visitor left is refused with code
+   * "badge_back_later", and `backWhenLeft` moves its return to then (as recordForVisit).
+   * Returns { badge, from (the label recorded before), moved }.
    */
-  function correctVisitBadge(visitId, badgeId, { sites = null, levelNames = true } = {}) {
+  function correctVisitBadge(visitId, badgeId, { sites = null, levelNames = true, by = null, backWhenLeft = false } = {}) {
     const badge = get(badgeId, { sites });
     if (!badge) throw fail(404, "No such badge.");
     if (badge.type !== "visitor") throw fail(400, `Badge ${badge.label} is a ${TYPE_LABELS[badge.type].toLowerCase()} badge; visitors get visitor badges.`);
@@ -587,16 +641,47 @@ function createBadges({ db, clearance, now = Date.now }) {
     const [row] = rows;
     const was = get(row.badge_id);
     if (row.badge_id === badge.id) throw fail(400, `Badge ${badge.label} is the one on record already.`);
-    const clash = raw.prepare(`SELECT holder_name FROM badge_assignments WHERE badge_id = ? AND id != ? AND assigned_at < ? AND (returned_at IS NULL OR returned_at > ?)
-      ORDER BY assigned_at LIMIT 1`).get(badge.id, row.id, row.returned_at ?? Number.MAX_SAFE_INTEGER, row.assigned_at);
-    if (clash) throw fail(409, `Badge ${badge.label} was with ${clash.holder_name} then, so it can't have been this visitor's. Check the number.`);
+    const inTheWay = (notIds) => raw.prepare(`SELECT id, holder_kind, holder_name, visit_id, assigned_at, returned_at FROM badge_assignments
+      WHERE badge_id = ? AND id NOT IN (${notIds.map(() => "?").join(", ")}) AND assigned_at < ? AND (returned_at IS NULL OR returned_at > ?)
+      ORDER BY assigned_at LIMIT 1`).get(badge.id, ...notIds, row.returned_at ?? Number.MAX_SAFE_INTEGER, row.assigned_at);
+    const withThem = (c) => fail(409, `Badge ${badge.label} was with ${c.holder_name} then, so it can't have been this visitor's. Check the number.`);
+    const clash = inTheWay([row.id]);
+    let moved = null;
+    if (clash) {
+      // With an earlier visitor who, the log says, had left by the time this one was given it: was it back when they left?
+      const leftAt = leftBefore(clash, row.assigned_at);
+      if (leftAt === null) throw withThem(clash);
+      if (!backWhenLeft) throw backLater(badge, clash, leftAt);
+      const other = inTheWay([row.id, clash.id]);
+      if (other) throw withThem(other);
+      moved = { clash, leftAt };
+    }
     // Still with them: it must be one they may hold now.
     if (!row.returned_at) {
       const why = refusal(badge, holder("visitor", visit.visitor_id), { levelNames });
       if (why) throw fail(409, why);
     }
-    raw.prepare("UPDATE badge_assignments SET badge_id = ?, visit_id = coalesce(visit_id, ?) WHERE id = ?").run(badge.id, visit.id, row.id);
-    return { badge: get(badge.id), from: was ? was.label : null };
+    db.transaction(() => {
+      if (moved) moved = backWhenTheyLeft(moved.clash, moved.leftAt, by);
+      raw.prepare("UPDATE badge_assignments SET badge_id = ?, visit_id = coalesce(visit_id, ?) WHERE id = ?").run(badge.id, visit.id, row.id);
+    });
+    return { badge: get(badge.id), from: was ? was.label : null, moved };
+  }
+
+  /**
+   * A visit's leaving time was corrected to an earlier one ({ from, to }, timestamps): a badge
+   * taken back as they were checked out (within a quarter of an hour of the time that was on
+   * record) was handed in as they left, so its return moves to the corrected time and the
+   * badge is free from then. One that came back long after stays as it is: they left with
+   * it. Returns what moved: [{ label, from, to }].
+   */
+  function returnFollowsVisit(visitId, { from, to }) {
+    if (!from || !to || to >= from) return [];
+    const rows = raw.prepare(`SELECT a.id, a.returned_at, b.number, b.facility_code FROM badge_assignments a JOIN badges b ON b.id = a.badge_id
+      WHERE a.visit_id = ? AND a.holder_kind = 'visitor' AND a.outcome = 'returned' AND a.assigned_at <= ? AND a.returned_at > ? AND a.returned_at BETWEEN ? AND ?
+      ORDER BY a.assigned_at, a.id`).all(Number(visitId), to, to, from - WITH_CHECKOUT, from + WITH_CHECKOUT);
+    for (const r of rows) raw.prepare("UPDATE badge_assignments SET returned_at = ? WHERE id = ?").run(to, r.id);
+    return rows.map((r) => ({ label: badgeLabel(r.facility_code, r.number), from: r.returned_at, to }));
   }
 
   /**
@@ -610,15 +695,24 @@ function createBadges({ db, clearance, now = Date.now }) {
       ORDER BY a.assigned_at, a.id`).all(visit.visitorId, visit.id).map((r) => ({ id: r.id, number: r.number, label: badgeLabel(r.facility_code, r.number) }));
   }
 
-  /** Takes a badge back. outcome "lost" also marks the badge lost. */
-  function takeBack(badgeId, { outcome = "returned", note = null } = {}, { by = null, sites = null } = {}) {
+  /**
+   * Takes a badge back. outcome "lost" also marks the badge lost. `leftVisitId`: the visit its
+   * visitor has left, when that was entered after the fact (a corrected leaving time); the
+   * badge is then back as of when they left, not as of now, so it was free from then.
+   */
+  function takeBack(badgeId, { outcome = "returned", note = null, leftVisitId = null } = {}, { by = null, sites = null } = {}) {
     if (!["returned", "lost"].includes(outcome)) throw fail(400, "A badge comes back returned, or is lost.");
     const badge = get(badgeId, { sites });
     if (!badge) throw fail(404, "No such badge.");
     if (!badge.holder) throw fail(409, `Badge ${badge.label} isn't with anyone.`);
+    let at = now();
+    if (leftVisitId && outcome === "returned" && badge.holder.kind === "visitor") {
+      const left = raw.prepare("SELECT checked_out_at FROM visits WHERE id = ? AND visitor_id = ?").get(Number(leftVisitId), badge.holder.id)?.checked_out_at;
+      if (left && left < at && left >= badge.holder.assignedAt) at = left;
+    }
     db.transaction(() => {
       raw.prepare("UPDATE badge_assignments SET returned_at = ?, returned_by = ?, outcome = ?, note = ? WHERE id = ?")
-        .run(now(), by, outcome, note ? String(note).slice(0, 500) : null, badge.holder.assignmentId);
+        .run(at, by, outcome, note ? String(note).slice(0, 500) : null, badge.holder.assignmentId);
       if (outcome === "lost") raw.prepare("UPDATE badges SET status = 'lost', updated_at = ? WHERE id = ?").run(now(), badge.id);
     });
     return { badge: get(badge.id), from: badge.holder };
@@ -711,7 +805,7 @@ function createBadges({ db, clearance, now = Date.now }) {
     return [...out.values()];
   }
 
-  return { list, get, history, forHolder, openForHolder, heldByPeople, outOfStep, matchHolderLevel, create, createRange, update, remove, holder, refusal, reservedForOther, isReservedFor, clearanceRefusal, availableFor, availableLater, assign, recordForVisit, correctVisitBadge, takeBack, outForVisit, leftCount, overdueCount, waitingForBadge, waiveVisitBadge, findByNumber, findExact };
+  return { list, get, history, forHolder, openForHolder, heldByPeople, outOfStep, matchHolderLevel, create, createRange, update, remove, holder, refusal, reservedForOther, isReservedFor, clearanceRefusal, availableFor, availableLater, assign, recordForVisit, correctVisitBadge, returnFollowsVisit, takeBack, outForVisit, leftCount, overdueCount, waitingForBadge, waiveVisitBadge, findByNumber, findExact };
 }
 
 module.exports = { createBadges, TYPES, TYPE_LABELS, STATUSES, FACILITY_CODE_RE, badgeLabel, RECORDED_NOTE };
