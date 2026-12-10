@@ -233,6 +233,42 @@
       </div>
     </section>
 
+    <!-- Temporary badges: those out now, and the log of every loan (15-badges.js) -->
+    <section id="view-temporary" class="view" data-title="Temporary badges" hidden>
+      <div class="toolbar">
+        <h3 id="temporary-out-title">Out now</h3>
+        <span class="spacer"></span>
+        <button type="button" id="temporary-lend" class="primary" data-badge-lender>Assign Temporary Badge</button>
+      </div>
+      <div class="table-wrap">
+        <table class="table phone-cards" id="temporary-out-table"><thead></thead><tbody></tbody></table>
+      </div>
+      <h3 class="block-title">Log</h3>
+      <div class="toolbar list-toolbar">
+        <input id="temporary-search" type="search" placeholder="Search badge, person or company" />
+        <button type="button" class="secondary filters-toggle" aria-expanded="false" aria-controls="temporary-filters">Filters</button>
+        <div id="temporary-filters" class="filter-set">
+          <select id="temporary-status" aria-label="Show">
+            <option value="">Every loan</option>
+            <option value="out">Still out</option>
+            <option value="returned">Returned</option>
+            <option value="late">Back late or overdue</option>
+            <option value="lost">Lost</option>
+          </select>
+          <label class="inline">From <input id="temporary-from" type="date" /></label>
+          <label class="inline">To <input id="temporary-to" type="date" /></label>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table class="table compact phone-cards" id="temporary-log-table"><thead></thead><tbody></tbody></table>
+      </div>
+      <div class="pager">
+        <button type="button" id="temporary-prev" class="secondary small">Previous</button>
+        <span id="temporary-page" class="muted"></span>
+        <button type="button" id="temporary-next" class="secondary small">Next</button>
+      </div>
+    </section>
+
     <!-- Home: each person's dashboard (19-dashboard.js) -->
     <section id="view-home" class="view" data-title="Home" hidden>
       <div class="toolbar dashboard-head">

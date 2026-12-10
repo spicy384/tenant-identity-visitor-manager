@@ -221,6 +221,31 @@ async function main() {
     && (await desk.get("/api/badges?state=temporary")).data.badges.map((b) => b.number).join() === "V-LEND");
   await desk.post(`/api/badges/${vLend.id}/return`);
 
+  // --- the log of temporary badges ----------------------------------------------------------------------
+  const logOf = async (query = "") => (await desk.get(`/api/badges/temporary-log${query}`)).data;
+  const ymd = (ms) => { const d = new Date(ms); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+  let tLog = await logOf();
+  check("temporary log: each loan, the latest first, with who had it and what it stood in for", tLog.total === 2 && tLog.entries.map((e) => e.badgeLabel).join() === "V-LEND,TMP-1"
+    && tLog.entries.every((e) => e.temporary && e.holderName === "Hana Host" && e.replacesNumber === "T-200" && e.assignedBy && e.returnedAt && e.returnedBy && e.dueAt && e.late === false), JSON.stringify(tLog).slice(0, 400));
+  check("temporary log: a badge given for good isn't in it", !tLog.entries.some((e) => e.badgeLabel === "T-200"));
+  check("temporary log: nothing about clearance levels in it", !/level/i.test(JSON.stringify(tLog)));
+  const tmpLog = (await security.post("/api/badges", { number: "TMP-LOG", type: "tenant", temporary: true })).data.badge;
+  await desk.post(`/api/badges/${tmpLog.id}/assign`, { kind: "person", holderId: host.id, replacesBadgeId: own.id });
+  tLog = await logOf("?status=out");
+  check("temporary log: those still out", tLog.total === 1 && tLog.entries[0].badgeLabel === "TMP-LOG" && tLog.entries[0].returnedAt === null && (await logOf()).entries[0].badgeLabel === "TMP-LOG");
+  check("temporary log: those returned", (await logOf("?status=returned")).total === 2 && (await logOf("?status=late")).total === 0 && (await logOf("?status=lost")).total === 0);
+  await desk.post(`/api/badges/${tmpLog.id}/return`, { outcome: "lost", note: "Left on the train" });
+  tLog = await logOf("?status=lost");
+  check("temporary log: one lost, with its note", tLog.total === 1 && tLog.entries[0].badgeLabel === "TMP-LOG" && tLog.entries[0].outcome === "lost" && tLog.entries[0].note === "Left on the train"
+    && (await logOf("?status=returned")).total === 2 && (await logOf("?status=out")).total === 0);
+  check("temporary log: found by the badge, who had it, their company or the badge it stood in for", (await logOf("?q=v-lend")).total === 1 && (await logOf("?q=hana")).total === 3
+    && (await logOf("?q=acme")).total === 3 && (await logOf("?q=T-200")).total === 3 && (await logOf("?q=nobody")).total === 0);
+  check("temporary log: by the day it was lent", (await logOf(`?from=${ymd(Date.now())}&to=${ymd(Date.now())}`)).total === 3 && (await logOf(`?from=${ymd(Date.now() + 86400000)}`)).total === 0
+    && (await logOf(`?to=${ymd(Date.now() - 86400000)}`)).total === 0);
+  check("temporary log: a date that isn't one is refused", (await desk.get("/api/badges/temporary-log?from=yesterday")).status === 400);
+  check("temporary log: in pages", (await logOf("?limit=2")).entries.length === 2 && (await logOf("?limit=2&offset=2")).entries.length === 1 && (await logOf("?limit=2&offset=2")).total === 3);
+  check("temporary log: not for an account that can't see badges", (await nobadge.get("/api/badges/temporary-log")).status === 403);
+
   // --- repeating events -------------------------------------------------------------------------------
   const { datesOf, cleanRule } = require("../events");
   const dates = (rule, start) => datesOf(cleanRule(rule, start), start).join();

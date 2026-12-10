@@ -25,6 +25,7 @@ function createPrefs({ db, access, themes = { has: (id) => id === STANDARD_THEME
     expected: (ctx) => access.canReadVisitors(ctx),
     review: (ctx) => access.canReadVisitors(ctx),
     badgesOut: (ctx) => access.canReadBadges(ctx),
+    temporaryOut: (ctx) => access.canReadBadges(ctx),
     tenants: (ctx) => access.canReadDirectory(ctx),
     clearanceQueue: (ctx) => access.isSecurity(ctx),
     rechecks: securityOrAdmin,
@@ -41,13 +42,13 @@ function createPrefs({ db, access, themes = { has: (id) => id === STANDARD_THEME
   };
   // What each role starts with, in order (only the modules it may see are kept).
   const DEFAULTS = {
-    security: ["clearanceQueue", "alarms", "rechecks", "debriefed", "badgesOut", "here"],
+    security: ["clearanceQueue", "alarms", "rechecks", "debriefed", "badgesOut", "temporaryOut", "here"],
     responder: ["alarms", "guardReports"],
-    admin: ["here", "expected", "badgeNeeded", "rechecks", "badgesOut", "tenants", "occupancy", "overdueInvoices", "leasesEnding", "leaseNotices", "insurance"],
+    admin: ["here", "expected", "badgeNeeded", "rechecks", "badgesOut", "temporaryOut", "tenants", "occupancy", "overdueInvoices", "leasesEnding", "leaseNotices", "insurance"],
     contracts: ["leaseNotices", "leasesEnding", "insurance", "tenants", "occupancy"],
     finance: ["overdueInvoices", "leasesEnding", "insurance", "occupancy", "tenants"],
-    manager: ["badgeNeeded", "expected", "here", "review", "badgesOut", "tenants", "occupancy", "leasesEnding", "leaseNotices", "insuranceExpiring", "insurance", "overdueInvoices"],
-    other: ["badgeNeeded", "expected", "here", "review", "badgesOut", "tenants", "occupancy", "leasesEnding", "insurance", "overdueInvoices"]
+    manager: ["badgeNeeded", "expected", "here", "review", "badgesOut", "temporaryOut", "tenants", "occupancy", "leasesEnding", "leaseNotices", "insuranceExpiring", "insurance", "overdueInvoices"],
+    other: ["badgeNeeded", "expected", "here", "review", "badgesOut", "temporaryOut", "tenants", "occupancy", "leasesEnding", "insurance", "overdueInvoices"]
   };
 
   const available = (ctx) => Object.keys(MODULES).filter((id) => MODULES[id](ctx));

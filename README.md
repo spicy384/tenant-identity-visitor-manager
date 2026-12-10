@@ -11,7 +11,7 @@ The design and decisions are in [PLAN.md](PLAN.md).
 
 ## Finding your way
 
-- **Sections.** The header has Home, Tenants (companies, people, their badges), Visitors (in
+- **Sections.** The header has Home, Tenants (companies, people, their badges, temporary badges), Visitors (in
   the building, expected, visitors, the visit log, visitor badges), Facilities (floor plans,
   offices, rates, leases, insurance and charges: for roles given facilities access, and Finance), Finance
   (invoices, balances, payments, billing settings: for roles given finance access), Security (the clearance queue,
@@ -24,7 +24,8 @@ The design and decisions are in [PLAN.md](PLAN.md).
   person's dashboard. **Customize** adds and removes modules, and they can be dragged into
   any order: who
   is in the building, who is expected today, visitors whose check-in the desk must finish, visitors to
-  check, badges out past their time (each with **Return**, to take it back there), a quick list of tenants, offices by status with the space
+  check, badges out past their time (each with **Return**, to take it back there), the temporary badges out
+  (who has each and when it is due back, those overdue first, each with **Return** too), a quick list of tenants, offices by status with the space
   let and the monthly rent (for those who see facilities), leases ending soon, insurance to renew, COIs expiring or expired, overdue invoices
   (for those who see the books), and for Security the clearance
   queue, visitor re-checks, recent debriefs and recent validations (administrators get
@@ -436,6 +437,15 @@ The design and decisions are in [PLAN.md](PLAN.md).
   back by midnight where they work; one at a time, and the clearance rule still applies. Their
   own badge stays theirs. One not back in time shows as overdue on the Badges page and in the
   navigation until someone takes it back.
+- **Temporary badges tracker** (Tenants > Temporary badges, for those who see badges). **Out now**
+  lists every temporary badge someone has: who has it and their company, the badge it stands
+  in for, when it was given and by whom, and when it is due back, those overdue first, each
+  with **Return** for those who take badges back. **Assign Temporary Badge** is there too. The
+  **Log** below is every time a temporary badge was lent, the latest first: the same details,
+  when it came back and who took it back, how it ended (out, overdue, returned, back late, or
+  lost) and the note made then. Search it by badge, person or company, and filter it by how
+  it ended and by the days it was lent. A row opens the badge. The page's count in the
+  navigation is the temporary badges overdue, and the Home panel's title opens the page.
 - **Several badges at once** (Security): tick boxes on the Badges page, then **Change** to move
   them to another type (visitor, tenant or personnel), clearance level, the sites they are
   valid at, temporary, expiry date, status or notes, or **Retire** or **Delete** them. A badge that is out

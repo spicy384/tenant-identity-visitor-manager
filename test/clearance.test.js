@@ -474,6 +474,8 @@ async function overHttp() {
   check("prefs: Security starts with the clearance modules", r.data.dashboard[0] === "clearanceQueue" && r.data.dashboard.includes("rechecks") && r.data.site === null);
   r = await desk.get("/api/me/prefs");
   check("prefs: front desk with its own, and no clearance modules on offer", r.data.dashboard[0] === "badgeNeeded" && !r.data.available.some((m) => ["clearanceQueue", "rechecks", "debriefed", "validations"].includes(m)));
+  check("prefs: the temporary badges out are on the desk's Home from the start, and Security's", r.data.dashboard.includes("temporaryOut") && r.data.dashboard.indexOf("temporaryOut") === r.data.dashboard.indexOf("badgesOut") + 1
+    && (await security.get("/api/me/prefs")).data.dashboard.includes("temporaryOut"));
   check("prefs: a module they may not have is refused", (await desk.put("/api/me/prefs", { dashboard: ["here", "clearanceQueue"] })).status === 403);
   r = await desk.put("/api/me/prefs", { dashboard: ["tenants", "here"], site: other.id });
   check("prefs: their own order and site are kept", r.status === 200 && r.data.dashboard.join() === "tenants,here" && r.data.site === other.id && (await desk.get("/api/me/prefs")).data.site === other.id);

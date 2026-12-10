@@ -163,6 +163,33 @@ function createBadgeRoutes({ access, badges, allotments, clearance, templates, e
     res.json({ ...found, badges: badgesOut(req, found.badges) });
   });
 
+  /**
+   * The log of temporary badges: each time one was lent for the day, the latest first.
+   * ?q, ?status (out, returned, lost, late), ?from and ?to (days, YYYY-MM-DD, by when it was
+   * lent), ?site, ?limit, ?offset. Before /api/badges/:id, which would take "temporary-log" for an id.
+   */
+  router.get("/api/badges/temporary-log", readBadges, (req, res) => {
+    const day = (value, name) => {
+      const v = str(value, 20);
+      if (!v) return null;
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(v) || Number.isNaN(new Date(`${v}T00:00:00`).getTime())) throw fail(400, `"${name}" must be a date (YYYY-MM-DD).`);
+      return new Date(`${v}T00:00:00`).getTime();
+    };
+    const to = day(req.query.to, "to");
+    const status = str(req.query.status);
+    res.json(badges.temporaryLog({
+      q: str(req.query.q),
+      status: ["out", "returned", "lost", "late"].includes(status) ? status : null,
+      from: day(req.query.from, "from"),
+      // "to" is the last day included.
+      to: to ? to + 86400000 : null,
+      siteId: siteParam(req, req.query.site),
+      sites: req.ctx.sites,
+      limit: Math.min(positiveInt(req.query.limit, 100), 500),
+      offset: Math.max(0, Number(str(req.query.offset)) || 0)
+    }));
+  });
+
   router.get("/api/badges/:id", readBadges, (req, res) => {
     const badge = badges.get(positiveInt(req.params.id), { sites: req.ctx.sites });
     if (!badge) throw fail(404, "No such badge.");

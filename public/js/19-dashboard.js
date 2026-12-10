@@ -19,10 +19,10 @@ function dashRow({ href = null, onclick = null, main, sub = null, right = null }
   return href ? h("a", { class: "dash-row", href }, content) : h("div", { class: onclick ? "dash-row is-clickable" : "dash-row", onclick }, content);
 }
 
-function dashList(items, empty, { more = null } = {}) {
+function dashList(items, empty, { more = null, moreText = null } = {}) {
   if (!items.length) return h("p", { class: "muted small-text dash-empty", text: empty });
   return h("div", { class: "dash-list" }, items.slice(0, DASHBOARD_LIST_MAX),
-    items.length > DASHBOARD_LIST_MAX && more ? h("a", { class: "small-text dash-more", href: more, text: `${items.length - DASHBOARD_LIST_MAX} more` }) : null);
+    items.length > DASHBOARD_LIST_MAX && more ? h("a", { class: "small-text dash-more", href: more, text: moreText || `${items.length - DASHBOARD_LIST_MAX} more` }) : null);
 }
 
 /** A company's insurance cover as a row: who, who insures them and until when, and its status. */
@@ -162,6 +162,34 @@ const DASHBOARD_MODULES = {
           right: h("span", { class: "btn-row" }, since(b), h("button", { type: "button", class: "secondary small", text: "Return", "aria-label": `Return badge ${b.label}`, onclick: (e) => takeBack(e, b) }))
         })
         : dashRow({ href: `#badge/${b.id}`, main: label(b), sub: `${b.holder?.name || ""} · ${why}`, right: since(b) }))), "Every badge is where it should be.", { more: "#badges/visitors" }) };
+    }
+  },
+  temporaryOut: {
+    title: "Temporary badges out",
+    description: "The temporary badges people have now, those overdue first, each with a button to take it back.",
+    href: "#temporary",
+    async load() {
+      const { badges, total } = await api(`/api/badges?${siteParams({ state: "temporary", limit: "50" })}`);
+      // Overdue first, then the ones due back soonest.
+      const list = badges.filter((b) => b.holder).sort((a, b) => Number(b.holder.overdue) - Number(a.holder.overdue) || (a.holder.dueAt ?? Infinity) - (b.holder.dueAt ?? Infinity));
+      const overdue = list.filter((b) => b.holder.overdue).length;
+      const label = (b) => h("span", { class: "with-thumb" }, templateImg(b.template), h("span", { class: "mono", text: b.label }));
+      // Who has it comes first: on a narrow screen the line is cut short at its end.
+      const due = (b) => (b.holder.overdue ? h("span", { class: "badge bad", text: "Overdue" }) : null);
+      const sub = (b) => [b.holder.name, b.holder.company, b.holder.dueAt ? `due back ${fmtDateTime(b.holder.dueAt - 60000)}` : null, b.holder.replacesNumber ? `in place of ${b.holder.replacesNumber}` : null].filter(Boolean).join(" · ");
+      const takeBack = async (e, b) => {
+        e.stopPropagation();
+        if (await takeBackBadge(b.id, b.label, b.holder.name)) loadDashboard();
+      };
+      return { count: total, attention: overdue > 0, body: dashList(list.map((b) => (canEditBadges()
+        // A row with a button can't be a link: the badge's number is, and the rest of the row opens it too.
+        ? dashRow({
+          onclick: () => { location.hash = `#badge/${b.id}`; },
+          main: h("a", { href: `#badge/${b.id}`, onclick: (e) => e.stopPropagation() }, label(b)),
+          sub: sub(b),
+          right: h("span", { class: "btn-row" }, due(b), h("button", { type: "button", class: "secondary small", text: "Return", "aria-label": `Return badge ${b.label} from ${b.holder.name}`, onclick: (e) => takeBack(e, b) }))
+        })
+        : dashRow({ href: `#badge/${b.id}`, main: label(b), sub: sub(b), right: due(b) }))), "No temporary badge is out.", { more: "#temporary", moreText: `All ${total}` }) };
     }
   },
   tenants: {

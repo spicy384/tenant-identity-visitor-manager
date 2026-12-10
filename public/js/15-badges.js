@@ -831,3 +831,106 @@ function showBadges(scope) {
   renderSubnav();
   loadBadges();
 }
+
+// --- temporary badges: out now, and the log (Tenants > Temporary badges) ---------------------------
+
+const TEMPORARY_PAGE = 50;
+const temporaryView = { offset: 0 };
+
+/** Who had a badge: their name (a link to them, for those who see the directory) over their company. */
+function temporaryHolder(name, company, personId) {
+  return [personId && canReadDirectory() ? h("a", { href: `#person/${personId}`, text: name, onclick: (e) => e.stopPropagation() }) : h("span", { text: name }),
+    company ? h("div", { class: "muted small-text", text: company }) : null];
+}
+
+/** The temporary badges out now, those overdue first, each with Return for those who take badges back. */
+async function loadTemporaryOut() {
+  const table = $("temporary-out-table");
+  const head = ["Badge", "Held by", "In place of", "Given", "Due back", ...(canEditBadges() ? [""] : [])];
+  table.tHead.replaceChildren(h("tr", {}, head.map((t) => h("th", { text: t }))));
+  let data;
+  try {
+    data = await api(`/api/badges?${new URLSearchParams({ state: "temporary", limit: "500", ...siteQuery() })}`);
+  } catch (error) {
+    clear(table.tBodies[0]).append(emptyRow(head.length, error.message));
+    return;
+  }
+  const list = data.badges.filter((b) => b.holder).sort((a, b) => Number(b.holder.overdue) - Number(a.holder.overdue) || (a.holder.dueAt ?? Infinity) - (b.holder.dueAt ?? Infinity));
+  $("temporary-out-title").textContent = list.length ? `Out now (${list.length})` : "Out now";
+  const rows = list.map((b) => {
+    const row = h("tr", { class: "clickable" },
+      h("td", {}, h("span", { class: "with-thumb" }, templateImg(b.template), h("strong", { class: "mono", text: b.label }))),
+      h("td", {}, temporaryHolder(b.holder.name, b.holder.company, b.holder.kind === "person" ? b.holder.id : null)),
+      h("td", { class: "mono", text: b.holder.replacesNumber || "" }),
+      h("td", { class: "small-text" }, h("span", { class: "nowrap", text: fmtDateTime(b.holder.assignedAt) }), b.holder.assignedBy ? h("div", { class: "muted", text: `by ${b.holder.assignedBy}` }) : null),
+      h("td", { class: "small-text nowrap" }, b.holder.dueAt ? h("span", { class: b.holder.overdue ? "bad-text" : null, text: fmtDateTime(b.holder.dueAt - 60000) }) : "", b.holder.overdue ? [" ", h("span", { class: "badge bad", text: "Overdue" })] : null),
+      canEditBadges() ? h("td", { class: "row-actions" }, h("button", { type: "button", class: "secondary small", text: "Return", "aria-label": `Return badge ${b.label} from ${b.holder.name}`,
+        onclick: async (e) => { e.stopPropagation(); if (await takeBackBadge(b.id, b.label, b.holder.name)) loadTemporary(); } })) : null);
+    row.addEventListener("click", () => { location.hash = `#badge/${b.id}`; });
+    return row;
+  });
+  clear(table.tBodies[0]).append(...(rows.length ? rows : [emptyRow(head.length, "No temporary badge is out.")]));
+}
+
+/** What became of a loan: still out (overdue or not), back (late or not), or lost. */
+function temporaryOutcome(e) {
+  if (e.outcome === "lost") return h("span", { class: "badge bad", text: "Lost" });
+  if (!e.returnedAt) return h("span", { class: `badge ${e.overdue ? "bad" : "warn"}`, text: e.overdue ? "Overdue" : "Out" });
+  return e.late ? h("span", { class: "badge warn", text: "Back late" }) : h("span", { class: "badge ok", text: "Returned" });
+}
+
+/** The log: every time a temporary badge was lent, the latest first. */
+async function loadTemporaryLog() {
+  const table = $("temporary-log-table");
+  showFilterCounts();
+  const head = ["Badge", "Held by", "In place of", "Given", "Due back", "Back", "Status", "Note"];
+  table.tHead.replaceChildren(h("tr", {}, head.map((t) => h("th", { text: t }))));
+  const q = $("temporary-search").value.trim();
+  const filters = { status: $("temporary-status").value, from: $("temporary-from").value, to: $("temporary-to").value };
+  let data;
+  try {
+    data = await api(`/api/badges/temporary-log?${new URLSearchParams({ limit: String(TEMPORARY_PAGE), offset: String(temporaryView.offset), ...(q ? { q } : {}),
+      ...Object.fromEntries(Object.entries(filters).filter(([, v]) => v)), ...siteQuery() })}`);
+  } catch (error) {
+    clear(table.tBodies[0]).append(emptyRow(head.length, error.message));
+    return;
+  }
+  const by = (who) => (who ? h("div", { class: "muted", text: `by ${who}` }) : null);
+  const rows = data.entries.map((e) => {
+    const row = h("tr", { class: "clickable" },
+      h("td", {}, h("strong", { class: "mono", text: e.badgeLabel })),
+      h("td", {}, temporaryHolder(e.holderName, e.holderCompany, e.kind === "person" ? e.holderId : null)),
+      h("td", { class: "mono", text: e.replacesNumber || "" }),
+      h("td", { class: "small-text" }, h("span", { class: "nowrap", text: fmtDateTime(e.assignedAt) }), by(e.assignedBy)),
+      h("td", { class: "small-text nowrap", text: e.dueAt ? fmtDateTime(e.dueAt - 60000) : "" }),
+      h("td", { class: "small-text" }, e.returnedAt ? [h("span", { class: "nowrap", text: fmtDateTime(e.returnedAt) }), by(e.returnedBy)] : ""),
+      h("td", {}, temporaryOutcome(e)),
+      h("td", { class: "small-text", text: e.note || "" }));
+    row.addEventListener("click", () => { location.hash = `#badge/${e.badgeId}`; });
+    return row;
+  });
+  const filtered = q || Object.values(filters).some(Boolean);
+  clear(table.tBodies[0]).append(...(rows.length ? rows : [emptyRow(head.length, filtered ? "No loan matches." : "No temporary badge has been lent yet.")]));
+  const from = data.total ? temporaryView.offset + 1 : 0;
+  $("temporary-page").textContent = `${from}-${temporaryView.offset + data.entries.length} of ${data.total}`;
+  $("temporary-prev").disabled = temporaryView.offset === 0;
+  $("temporary-next").disabled = temporaryView.offset + TEMPORARY_PAGE >= data.total;
+}
+
+function loadTemporary() {
+  loadTemporaryOut();
+  loadTemporaryLog();
+}
+
+const reloadTemporaryLog = debounce(() => { temporaryView.offset = 0; loadTemporaryLog(); }, 250);
+for (const id of ["temporary-status", "temporary-from", "temporary-to"]) $(id).addEventListener("change", reloadTemporaryLog);
+$("temporary-search").addEventListener("input", reloadTemporaryLog);
+$("temporary-prev").addEventListener("click", () => { temporaryView.offset = Math.max(0, temporaryView.offset - TEMPORARY_PAGE); loadTemporaryLog(); });
+$("temporary-next").addEventListener("click", () => { temporaryView.offset += TEMPORARY_PAGE; loadTemporaryLog(); });
+$("temporary-lend").addEventListener("click", async () => {
+  if (await lendBadgeDialog()) loadTemporary();
+});
+
+function showTemporary() {
+  loadTemporary();
+}

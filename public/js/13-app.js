@@ -2,7 +2,7 @@
 // the site switcher and start-up.
 //
 //   #home  #companies  #company/3  #people  #person/7  #here  #visitors  #visitor/5  #visits
-//   #expected  #badges(/tenants|/visitors)  #badge/4  #clearance  #clearances  #alarms  #alarm/6
+//   #expected  #badges(/tenants|/visitors)  #temporary  #badge/4  #clearance  #clearances  #alarms  #alarm/6
 //   #guard-reports  #guard-report/2  #floors(/3)  #offices  #rates
 //   #leases  #lease/2  #mods  #mod/5  #insurance  #charges  #invoices  #invoice/9  #balances  #payments  #finance-settings
 //   #settings  #settings/fields  #account
@@ -16,6 +16,7 @@ const VIEWS = {
   visits: showVisits,
   expected: showExpected,
   badges: showBadges,
+  temporary: showTemporary,
   clearance: showClearance,
   clearances: showClearances,
   alarms: showAlarms,
@@ -52,7 +53,8 @@ const SECTIONS = [
   { id: "tenants", label: "Tenants", pages: [
     { view: "companies", href: "#companies", label: "Companies", show: canReadDirectory },
     { view: "people", href: "#people", label: "People", show: canReadDirectory },
-    { view: "badges", sub: "tenants", href: "#badges/tenants", label: "Tenant badges", show: canReadBadges }
+    { view: "badges", sub: "tenants", href: "#badges/tenants", label: "Tenant badges", show: canReadBadges },
+    { view: "temporary", href: "#temporary", label: "Temporary badges", pill: "nav-temporary", title: "Temporary badges not back by the end of their day", show: canReadBadges }
   ] },
   { id: "visitors", label: "Visitors", pill: "nav-visitors", pages: [
     { view: "here", href: "#here", label: "In the building", pill: "nav-here", show: canReadVisitors },
@@ -305,7 +307,7 @@ function route() {
     return;
   }
   if (name === "badge" && sub && canReadBadges()) {
-    if (state.view !== "badges" && state.view !== "home") { showView("badges"); showBadges(); }
+    if (!["badges", "temporary", "home"].includes(state.view)) { showView("badges"); showBadges(); }
     openBadge(Number(sub), refreshCurrentView);
     return;
   }
@@ -313,7 +315,7 @@ function route() {
   if (view === "settings" && !isAdmin() && !canManageFields()) view = "home";
   if ((view === "companies" || view === "people") && !canReadDirectory()) view = "home";
   if (["here", "visitors", "visits", "expected"].includes(view) && !canReadVisitors()) view = "home";
-  if (view === "badges" && !canReadBadges()) view = "home";
+  if ((view === "badges" || view === "temporary") && !canReadBadges()) view = "home";
   if (view === "clearance" && !isSecurity()) view = "home";
   if (["alarms", "guard-reports"].includes(view) && !canReadAlarms()) view = "home";
   if (view === "clearances" && !seesSecurity()) view = "home";
@@ -334,6 +336,7 @@ function refreshCurrentView() {
   else if (state.view === "visits") loadVisits();
   else if (state.view === "expected") loadExpected();
   else if (state.view === "badges") loadBadges();
+  else if (state.view === "temporary") loadTemporary();
   else if (state.view === "clearance") showClearance();
   else if (state.view === "home") loadDashboard();
   else if (VIEWS[state.view]) VIEWS[state.view]();
@@ -371,6 +374,7 @@ function showCounts() {
   setPill("nav-review", v?.review || 0);
   setPill("nav-expected", v?.expected || 0);
   setPill("nav-badges", late);
+  setPill("nav-temporary", v?.tempOverdue || 0);
   setPill("nav-clearance", queue);
   setPill("nav-alarms", mail.alarms || 0);
   setPill("nav-guard", mail.reports || 0);

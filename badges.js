@@ -184,6 +184,39 @@ function createBadges({ db, clearance, now = Date.now }) {
     };
   }
 
+  /**
+   * The log of temporary badges: every time one was lent for the day, the latest first, out
+   * still or back. status: "out" (not back yet), "returned", "lost", "late" (back after it
+   * was due, or out past it). from, to: lent at or after, and before, these times. q: the
+   * badge's number, who had it, their company, or the badge it stood in for.
+   * Returns { entries, total }.
+   */
+  function temporaryLog({ q = "", status = null, from = null, to = null, siteId = null, sites = null, limit = 100, offset = 0 } = {}) {
+    const where = ["a.temporary = 1"];
+    const params = [];
+    const sc = scope(sites);
+    if (sc.sql) { where.push(sc.sql); params.push(...sc.params); }
+    if (siteId) { const v = validAt([siteId]); where.push(v.sql); params.push(...v.params); }
+    if (status === "out") where.push("a.returned_at IS NULL");
+    if (status === "returned") where.push("a.returned_at IS NOT NULL AND coalesce(a.outcome, 'returned') <> 'lost'");
+    if (status === "lost") where.push("a.outcome = 'lost'");
+    if (status === "late") { where.push("a.due_at IS NOT NULL AND coalesce(a.returned_at, ?) > a.due_at"); params.push(now()); }
+    if (from) { where.push("a.assigned_at >= ?"); params.push(from); }
+    if (to) { where.push("a.assigned_at < ?"); params.push(to); }
+    for (const word of String(q || "").trim().split(/\s+/).filter(Boolean).slice(0, 6)) {
+      const p = `%${word.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+      where.push(`(b.number LIKE ? ESCAPE '\\' OR (coalesce(b.facility_code || '-', '') || b.number) LIKE ? ESCAPE '\\' OR a.holder_name LIKE ? ESCAPE '\\' OR coalesce(a.holder_company, '') LIKE ? ESCAPE '\\'
+        OR coalesce(coalesce(rb.facility_code || '-', '') || rb.number, '') LIKE ? ESCAPE '\\')`);
+      params.push(p, p, p, p, p);
+    }
+    const tables = "FROM badge_assignments a JOIN badges b ON b.id = a.badge_id LEFT JOIN badges rb ON rb.id = a.replaces_badge_id";
+    const clause = `WHERE ${where.join(" AND ")}`;
+    const total = raw.prepare(`SELECT count(*) AS n ${tables} ${clause}`).get(...params).n;
+    const rows = raw.prepare(`SELECT a.*, b.number, b.facility_code, b.type, rb.number AS replaces_number, rb.facility_code AS replaces_code ${tables} ${clause}
+      ORDER BY a.assigned_at DESC, a.id DESC LIMIT ? OFFSET ?`).all(...params, limit, offset);
+    return { entries: rows.map((r) => ({ ...assignmentRow(r), late: Boolean(r.due_at && (r.returned_at ?? now()) > r.due_at) })), total };
+  }
+
   /** A holder's badges, held now and before. kind: "person" or "visitor". */
   function forHolder(kind, holderId, limit = 100) {
     return raw.prepare(`SELECT a.*, b.number, b.facility_code, b.type, rb.number AS replaces_number, rb.facility_code AS replaces_code FROM badge_assignments a JOIN badges b ON b.id = a.badge_id LEFT JOIN badges rb ON rb.id = a.replaces_badge_id
@@ -805,7 +838,7 @@ function createBadges({ db, clearance, now = Date.now }) {
     return [...out.values()];
   }
 
-  return { list, get, history, forHolder, openForHolder, heldByPeople, outOfStep, matchHolderLevel, create, createRange, update, remove, holder, refusal, reservedForOther, isReservedFor, clearanceRefusal, availableFor, availableLater, assign, recordForVisit, correctVisitBadge, returnFollowsVisit, takeBack, outForVisit, leftCount, overdueCount, waitingForBadge, waiveVisitBadge, findByNumber, findExact };
+  return { list, get, history, temporaryLog, forHolder, openForHolder, heldByPeople, outOfStep, matchHolderLevel, create, createRange, update, remove, holder, refusal, reservedForOther, isReservedFor, clearanceRefusal, availableFor, availableLater, assign, recordForVisit, correctVisitBadge, returnFollowsVisit, takeBack, outForVisit, leftCount, overdueCount, waitingForBadge, waiveVisitBadge, findByNumber, findExact };
 }
 
 module.exports = { createBadges, TYPES, TYPE_LABELS, STATUSES, FACILITY_CODE_RE, badgeLabel, RECORDED_NOTE };

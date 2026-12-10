@@ -244,6 +244,8 @@ main { max-width: 1280px; margin: 0 auto; padding: 18px max(16px, env(safe-area-
 .panel-head > div:first-child { display: flex; align-items: center; gap: 8px; }
 .btn-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .toolbar { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 14px; }
+/* A second block on a page (the log under what is out now). */
+.view .block-title { margin: 28px 0 12px; }
 .toolbar input[type="search"] { flex: 1 1 220px; width: auto; }
 .toolbar select { width: auto; flex: 0 1 auto; }
 .toolbar.tight { margin-bottom: 8px; flex-wrap: nowrap; }
