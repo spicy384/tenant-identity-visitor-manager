@@ -381,10 +381,17 @@ async function settingsSecurityMail(body) {
       { name: "mailbox", label: "Mailbox", value: m.mailbox, half: true, placeholder: "alarmreports@example.com" },
       { name: "pollMinutes", label: "Check every (minutes)", type: "number", value: m.pollMinutes, half: true },
       { name: "keepDays", label: "Keep alarms and reports for (days)", type: "number", value: m.keepDays, half: true, hint: "Then they are deleted, whether they came from the mailbox or a file." },
-      { name: "firstDays", label: "The first time, look back (days)", type: "number", value: m.firstDays, half: true, hint: "How far back to bring mail in when a mailbox is first checked." }
+      { name: "firstDays", label: "The first time, look back (days)", type: "number", value: m.firstDays, half: true, hint: "How far back to bring mail in when a mailbox is first checked." },
+      { section: "Allowed senders" },
+      { note: "Anyone can send to a mailbox, and an email that reads like an alarm notice would be shown as one. With a list on, only mail from the senders on it is kept; anything else that reads like one is turned away. One sender on a line: an address (alerts@example.com), or a whole domain (@example.com). Files Security adds by hand aren't held to the lists." },
+      { name: "alarmSendersOn", label: "Keep alarm notices only from allowed senders", type: "checkbox", value: m.alarmSendersOn },
+      { name: "alarmSenders", label: "Allowed senders of alarm notices", type: "textarea", rows: 3, value: m.alarmSenders.join("\n"), placeholder: "alerts@monitoring.example" },
+      { name: "guardSendersOn", label: "Keep guard reports only from allowed senders", type: "checkbox", value: m.guardSendersOn },
+      { name: "guardSenders", label: "Allowed senders of guard reports", type: "textarea", rows: 3, value: m.guardSenders.join("\n"), placeholder: "@guards.example" },
+      { name: "verifySenders", label: "Also turn away mail whose sender Microsoft 365 found to be forged", type: "checkbox", value: m.verifySenders, hint: "An address can be faked. With a list on, the app asks Microsoft whether the message passed its sender checks (DMARC), and turns it away if it failed. Leave this on unless a real sender's mail fails those checks." }
     ],
     onSave: async (v) => {
-      await api("/api/settings/security-mail", { method: "PUT", body: { enabled: v.enabled, mailbox: v.mailbox, pollMinutes: Number(v.pollMinutes), keepDays: Number(v.keepDays), firstDays: Number(v.firstDays) } });
+      await api("/api/settings/security-mail", { method: "PUT", body: { enabled: v.enabled, mailbox: v.mailbox, pollMinutes: Number(v.pollMinutes), keepDays: Number(v.keepDays), firstDays: Number(v.firstDays), alarmSendersOn: v.alarmSendersOn, alarmSenders: v.alarmSenders, guardSendersOn: v.guardSendersOn, guardSenders: v.guardSenders, verifySenders: v.verifySenders } });
       await reloadConfig();
       return v.enabled ? "Saved. Check it now to see that Microsoft lets the app in." : "Saved.";
     },
@@ -400,7 +407,11 @@ async function settingsSecurityMail(body) {
       h("tbody", {}, m.log.map((x) => h("tr", {},
         h("td", { class: "nowrap", text: fmtDateTime(x.at) }),
         h("td", { text: x.by === "schedule" ? "On schedule" : x.by }),
-        h("td", { class: x.ok ? "small-text" : "small-text bad-text", text: x.ok ? `${x.fetched} emails: ${x.alarms} alarms, ${x.reports} guard reports${x.duplicates ? `, ${x.duplicates} already here` : ""}${x.ignored ? `, ${x.ignored} other mail passed over` : ""}${x.failed ? `, ${x.failed} couldn't be read` : ""}${x.deleted ? `; ${x.deleted} past keeping deleted` : ""}` : x.error })))))) : null);
+        h("td", { class: x.ok ? "small-text" : "small-text bad-text", text: x.ok ? `${x.fetched} emails: ${x.alarms} alarms, ${x.reports} guard reports${x.duplicates ? `, ${x.duplicates} already here` : ""}${x.ignored ? `, ${x.ignored} other mail passed over` : ""}${x.failed ? `, ${x.failed} couldn't be read` : ""}${x.refused ? `, ${x.refused} not from an allowed sender` : ""}${x.unverified ? `, ${x.unverified} with a forged sender` : ""}${x.deleted ? `; ${x.deleted} past keeping deleted` : ""}` : x.error })))))) : null,
+    m.turnedAway.length ? h("div", {},
+      h("h4", { text: "Turned away lately" }),
+      h("p", { class: "muted small-text", text: "Mail that read like an alarm notice or a guard report, and wasn't kept because of who sent it. If one is a real sender, add it to the list above; Security can add the email itself from a file." }),
+      h("ul", { class: "plain-list" }, m.turnedAway.map((x) => h("li", { class: "small-text", text: `${fmtDateTime(x.at)}: ${x.kind === "alarm" ? "an alarm notice" : "a guard report"} from ${x.from || "no sender"}, ${x.why === "unverified" ? "which Microsoft 365 found to be forged" : "who isn't an allowed sender"}.` })))) : null);
 
   const where = h("div", { class: "stack" }, securityAccountsPanel(sources.filter((x) => x.kind === "alarm")), guardSitesPanel(sources.filter((x) => x.kind === "guard")));
 

@@ -377,7 +377,9 @@ async function editPerson(person, fields) {
     onSubmit: async (v) => {
       const body = form.collect(v);
       if (!Object.keys(body).length) return person;
-      return (await api(`/api/people/${person.id}`, { method: "PUT", body })).person;
+      const saved = await api(`/api/people/${person.id}`, { method: "PUT", body });
+      if (saved.validationCleared) toast("The name changed, so their clearance is no longer validated. Security has been asked to validate it again.", "warn");
+      return saved.person;
     }
   });
   if (saved) toast("Saved.");

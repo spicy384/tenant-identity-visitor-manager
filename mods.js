@@ -198,6 +198,17 @@ function createMods({ db, leases, facilities, files, now = Date.now }) {
     };
   }
 
+  /** A MOD's content as given by a caller limited to `scope` sites: a room it adds must be one at their sites. */
+  function contentWithin(input, scope) {
+    const content = cleanContent(input);
+    if (scope) {
+      for (const s of content.sections) {
+        if (s.kind === "add_room" && s.fields.officeId && !facilities.getOffice(s.fields.officeId, { scope })) throw fail(404, "A room this MOD adds doesn't exist, or isn't at your sites.");
+      }
+    }
+    return content;
+  }
+
   function cleanContent(input = {}) {
     const list = Array.isArray(input.sections) ? input.sections : [];
     if (list.length > MAX_SECTIONS) throw fail(400, `At most ${MAX_SECTIONS} sections in a MOD.`);
@@ -493,14 +504,14 @@ function createMods({ db, leases, facilities, files, now = Date.now }) {
 
   /** What a MOD would say, without keeping it: for the page while one is being written. */
   function preview(leaseId, input, { scope = null } = {}) {
-    return compose(leaseFor(leaseId, scope), cleanContent(input));
+    return compose(leaseFor(leaseId, scope), contentWithin(input, scope));
   }
 
   /** Starts a MOD on a lease as a draft: { number, sections, pricing, notes }. */
   function create(leaseId, input = {}, { scope = null, by = null } = {}) {
     const lease = leaseFor(leaseId, scope);
     const number = numberInput(input.number ?? nextNumber(lease.id), lease.id);
-    const content = cleanContent(input);
+    const content = contentWithin(input, scope);
     const id = raw.prepare("INSERT INTO mods (lease_id, number, status, content, notes, created_by, created_at, updated_by, updated_at) VALUES (?, ?, 'draft', ?, ?, ?, ?, ?, ?)")
       .run(lease.id, number, JSON.stringify(content), text(input.notes, 1000), by, now(), by, now()).lastInsertRowid;
     return get(id);
@@ -557,7 +568,7 @@ function createMods({ db, leases, facilities, files, now = Date.now }) {
     if (mod.stage === "executed") throw fail(409, `MOD ${mod.number} is fully executed and can't be changed: write another MOD.`);
     if (mod.status === "approved") throw fail(409, `MOD ${mod.number} is approved. Send it back to draft to change it.`);
     const number = input.number !== undefined ? numberInput(input.number, mod.leaseId, mod.id) : mod.number;
-    const content = input.sections !== undefined || input.pricing !== undefined ? cleanContent(input) : null;
+    const content = input.sections !== undefined || input.pricing !== undefined ? contentWithin(input, scope) : null;
     const notes = input.notes !== undefined ? text(input.notes, 1000) : mod.notes;
     if (mod.status === "draft") {
       raw.prepare("UPDATE mods SET number = ?, content = coalesce(?, content), notes = ?, updated_by = ?, updated_at = ? WHERE id = ?").run(number, content ? JSON.stringify(content) : null, notes, by, now(), mod.id);

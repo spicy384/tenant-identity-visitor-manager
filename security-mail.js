@@ -74,6 +74,8 @@ function htmlLines(html) {
 }
 
 const clean = (s) => String(s || "").replace(/\s+/g, " ").trim();
+// How long a comment or field built from line after line may grow.
+const MAX_FIELD = 8000;
 
 // --- alarm notices ---------------------------------------------------------------------------------
 
@@ -136,7 +138,7 @@ function parseAlarm({ subject = "", html = "", text = "" }) {
   const whenMonth = out.when ? MONTHS.indexOf(out.when.slice(0, 3)) + 1 : null;
   let entry = null;
   for (const raw of lines.slice(headerAt + 1)) {
-    const line = raw.replace(/\s+$/, "");
+    const line = raw.trimEnd();
     const m = LOG_LINE.exec(line);
     if (m) {
       const cut = (a, b) => clean(cols[a] >= 0 ? line.slice(cols[a], b !== undefined && cols[b] >= 0 ? cols[b] : undefined) : "");
@@ -163,7 +165,8 @@ function parseAlarm({ subject = "", html = "", text = "" }) {
     } else if (/^For more detail/i.test(t)) {
       out.link = /(https?:\/\/\S+)/.exec(t)?.[1]?.replace(/[.,]$/, "") || null;
       entry = null;
-    } else if (entry) {
+    } else if (entry && (entry.comment || "").length < MAX_FIELD) {
+      // Up to a length: a notice of endless lines isn't joined over and over.
       entry.comment = clean(`${entry.comment || ""} ${t}`);
     }
   }
@@ -370,14 +373,14 @@ function parseGuardReport(pdf) {
           continue;
         }
         if (lastField) {
-          entry.fields[lastField] = clean(`${entry.fields[lastField]} ${t}`);
+          if (entry.fields[lastField].length < MAX_FIELD) entry.fields[lastField] = clean(`${entry.fields[lastField]} ${t}`);
           continue;
         }
         // An activity report's first line is its title, the rest its text; for the other
         // kinds of entry the details are one sentence wrapped over lines.
         const titled = /report|incident/i.test(entry.type || "");
         if (!entry.headline && (sameRow || !titled)) entry.headline = t;
-        else if (!titled && !entry.body) entry.headline = clean(`${entry.headline} ${t}`);
+        else if (!titled && !entry.body) { if (entry.headline.length < MAX_FIELD) entry.headline = clean(`${entry.headline} ${t}`); }
         else entry.body += ` ${t}`;
       }
     }

@@ -28,8 +28,12 @@ const NONE = 0xffffffff;
 /** The streams of a compound file: a tree of { name, type, children, data() }. */
 function readCompound(buf) {
   if (buf.length < 512 || !buf.subarray(0, 8).equals(CFB_MAGIC)) throw fail(400, "That isn't an Outlook message (.msg) file.");
+  // The two sizes the format has (512 and 4096 bytes a sector; 64 a mini sector): anything else isn't a file Outlook wrote.
+  if (![9, 12].includes(buf.readUInt16LE(0x1e)) || buf.readUInt16LE(0x20) !== 6) throw fail(400, "That .msg file can't be read.");
   const sectorSize = 1 << buf.readUInt16LE(0x1e);
   const miniSize = 1 << buf.readUInt16LE(0x20);
+  // No file has more sectors than its size holds: lists that name more are a file made to exhaust memory.
+  const maxSectors = Math.ceil(buf.length / sectorSize) + 1;
   const firstDir = buf.readUInt32LE(0x30);
   const cutoff = buf.readUInt32LE(0x38);
   const firstMiniFat = buf.readUInt32LE(0x3c);
@@ -45,13 +49,17 @@ function readCompound(buf) {
     const sid = buf.readUInt32LE(0x4c + i * 4);
     if (sid !== FREE && sid !== END) fatSectors.push(sid);
   }
-  for (let sid = firstDifat, guard = 0; sid !== END && sid !== FREE && guard < 100000; guard += 1) {
+  const difatSeen = new Set();
+  for (let sid = firstDifat; sid !== END && sid !== FREE && !difatSeen.has(sid); ) {
+    difatSeen.add(sid);
     const s = sectorAt(sid);
+    if (s.length < sectorSize) break;
     const per = sectorSize / 4 - 1;
     for (let i = 0; i < per; i += 1) {
       const v = s.readUInt32LE(i * 4);
       if (v !== FREE && v !== END) fatSectors.push(v);
     }
+    if (fatSectors.length > maxSectors) throw fail(400, "That .msg file can't be read.");
     sid = s.readUInt32LE(per * 4);
   }
   const fat = [];
@@ -91,7 +99,12 @@ function readCompound(buf) {
     const data = readChain(firstMiniFat);
     for (let i = 0; i + 4 <= data.length; i += 4) miniFat.push(data.readUInt32LE(i));
   }
+  // Every stream together is no larger than the file, in a real one: many entries naming the
+  // same large stream would otherwise each be given a copy of it.
+  let given = 0;
   const dataOf = (e) => {
+    given += Math.min(e.size, buf.length);
+    if (given > buf.length * 3 + 1048576) throw fail(400, "That .msg file can't be read.");
     if (e.size < cutoff) {
       return Buffer.concat(chain(e.start, miniFat).map((sid) => miniStream.subarray(sid * miniSize, sid * miniSize + miniSize))).subarray(0, e.size);
     }
@@ -213,9 +226,14 @@ function decodeWords(value) {
 
 /** A header's parameter (boundary, charset, name, filename), RFC 2231 forms included. */
 function param(header, key) {
-  const h = String(header || "");
+  // Up to a length no real header reaches: these patterns are slow on one made of thousands of parameters.
+  const h = String(header || "").slice(0, 4096);
   const star = new RegExp(`;\\s*${key}\\*=([^']*)'[^']*'([^;]+)`, "i").exec(h);
-  if (star) return decodeCharset(Buffer.from(decodeURIComponent(star[2].trim()).split("").map((c) => c.charCodeAt(0) & 0xff)), star[1] || "utf-8");
+  if (star) {
+    // %XX are the bytes of the name in its character set; a stray % stays as it is.
+    const bytes = star[2].trim().replace(/%([0-9a-f]{2})/gi, (m, hex) => String.fromCharCode(parseInt(hex, 16)));
+    return decodeCharset(Buffer.from(bytes.split("").map((c) => c.charCodeAt(0) & 0xff)), star[1] || "utf-8");
+  }
   const parts = [...h.matchAll(new RegExp(`;\\s*${key}\\*(\\d+)\\*?=("?)([^";]*)\\2`, "gi"))];
   if (parts.length) return parts.sort((a, b) => a[1] - b[1]).map((p) => p[3]).join("");
   const plain = new RegExp(`;\\s*${key}=("([^"]*)"|[^;\\s]+)`, "i").exec(h);

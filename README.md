@@ -126,7 +126,15 @@ The design and decisions are in [PLAN.md](PLAN.md).
 - **Sign-in** carried over from Equipment Checkout: local accounts with password, authenticator
   code and passkeys (adding a passkey or an authenticator asks for the password again), plus
   Microsoft Entra ID. App roles in Entra match role names (`Manager`,
-  `FrontDesk`, ...); every one that matches is given. Once Microsoft sign-in is set up and
+  `FrontDesk`, ...); every one that matches is given, and an account whose roles came from
+  app roles loses them when the app roles are taken away in Entra: at its next sign-in it drops
+  to the default role, or is refused when there is none (roles an administrator set here stay,
+  and the last administrator is never taken away this way). Five wrong passwords or authenticator
+  codes lock a local account for 15 minutes; while it is locked the right password is answered
+  like a wrong one, so a guess isn't confirmed (the audit log says which it was), and a passkey
+  still signs in. **Reset 2FA** under Settings > Users clears an account's authenticator, recovery
+  codes and passkeys; an administrator changes their own password under Account, which asks for
+  the current one. Once Microsoft sign-in is set up and
   ready, the sign-in page shows its button alone, with local accounts and passkeys folded away
   behind **Sign in with a local account**; a browser that last signed in with a local account
   opens with that form showing. Without Microsoft sign-in, the local form is all there is.
@@ -412,6 +420,17 @@ The design and decisions are in [PLAN.md](PLAN.md).
 - **Visitor re-checks.** A visitor's validation lasts 90 days, then shows Re-check due and
   counts as none until Security validates it again. Change the period under Settings >
   Badges and clearances. People's validations don't lapse.
+- **Renamed.** Security validates a clearance for a name. On the record of someone whose
+  clearance it has validated, the Security role has **Correct name**: it changes the first and
+  last name and the clearance stays validated, since Security is confirming it is the same
+  person (Security changes nothing else on a record this way, and the audit log notes it,
+  `clearance.rename`). An account that holds the Security role along with one that edits the
+  directory or visitors keeps the validation on an ordinary save too. When anyone else renames
+  a person or visitor with a validated clearance (more than capitals, accents or punctuation),
+  an import included, the validation is taken off: the level stays on record but no longer
+  counts, they go in Security's queue with who they were and now are, and whoever saved the
+  change is told. Security validates it again under the new name. A request already waiting
+  for them is left as it was. The audit log records it (`clearance.validation_cleared`).
 - **Debrief.** A clearance ends when its holder is debriefed: they leave, or fail a periodic
   investigation. On anyone whose clearance it has validated, the **Security** role (and only
   it) chooses **Debrief**, gives the date, and says what they are left with: Uncleared most
@@ -525,7 +544,20 @@ Guard reports**.
   Microsoft Graph as itself, with the app registration under Settings > Microsoft Entra ID, and
   only reads: nothing is moved, marked or deleted. Other mail in the mailbox is passed over, and so
   is a message that can't be read (the check says how many, and carries on with the rest). An
-  attached PDF is read within limits, so an odd one is refused rather than tying up the server. The
+  attached PDF is read within limits, so an odd one is refused rather than tying up the server.
+  Mail, and an email file dropped in, is read on a thread of its own with a time and a memory
+  limit: anyone can send to the mailbox, and a message made to keep the reader busy is passed
+  over without the staff pages or the kiosks waiting on it.
+  **Allowed senders** (same page, off to start with) holds each kind to who may send it: tick
+  **Keep alarm notices only from allowed senders** (and the same for guard reports) and list them,
+  one on a line, as an address (`alerts@example.com`) or a whole domain (`@example.com`). Mail
+  that reads like a notice or a report from anyone else isn't kept, and a stranger's attachments
+  aren't fetched at all. An address can be faked, so with a list on the app also asks Microsoft
+  whether the message passed its sender checks, and turns away one that failed (`dmarc=fail` or
+  `compauth=fail`); untick that only if a real sender's mail fails them. Each check says how
+  many were turned away, and the last five are listed with who sent them (never what they said),
+  so a real sender left off the list is easy to add. Files Security adds by hand aren't held to
+  the lists. The
   registration needs Microsoft Graph's Mail.Read application permission (with admin consent),
   limited to that mailbox by an Exchange application access policy; the page shows the
   PowerShell command with the app's client ID filled in. It says how each check went (how many
@@ -958,23 +990,38 @@ iPad keeps a device token. A new code, or removing the kiosk, signs the iPad out
 
 1. **Welcome**: the site's logo and name, one box for the visitor's full name, Check in and
    Check out.
-2. **Found you**: "Welcome back, Jane", the company she's visiting and her host, to confirm or
-   change. Someone linked to several companies here picks one.
-3. **New here**: first and last name, their company, email or phone (optional), whether they're
-   visiting someone or here to do work or maintenance, then the company they're visiting
-   (type a few letters) and the host (or "I'm not sure").
-4. **About your visit**: what brings them in, and for someone new (or a visitor on record
+2. **Who are you visiting?** They pick the company (type a few letters when there are many).
+   The kiosk asks this; it never shows it.
+3. **Found you**: for someone that company knows (they have visited it before, or are expected
+   there today), "Welcome back, Jane", the company and her usual host there, to confirm or
+   change.
+4. **A few details**, for anyone else: first and last name, their company, email or phone
+   (optional), whether they're visiting someone or here to do work or maintenance, and the
+   host (or "I'm not sure"). The company they chose is already filled in.
+5. **About your visit**: what brings them in, and for someone new (or a visitor on record
    without them) whether they're a U.S. citizen, and if not, their country, typed and picked
    from a list, and their company.
-5. **Done**: they're asked to show their photo ID at the front desk, who will give them their
+6. **Done**: they're asked to show their photo ID at the front desk, who will give them their
    visitor badge. Then back to the start. Every screen goes back to the start after a set idle
    time.
 
-The kiosk only ever shows a visitor's first name and the names of the company and host they
-came to see: never an email, a phone number, a citizenship or a visit history. It asks a
-visitor on record only for what their record lacks, and never changes what it has. It answers only to a full
-name (two words), tolerating case, accents, word order and one typo per name. Lookups are
-rate-limited per kiosk, and a check-in can only be for someone a lookup just found.
+**Checking out** asks the same two things: their name, then **Who did you visit?** The open
+visit under that name to that company is offered to confirm. Anything else (no such visit, the
+wrong company) gets one answer, "Please see reception".
+
+A name alone gets nothing from the kiosk: not whether the person is on record, in the building,
+or whom they see. Only someone who gives the name and the company is shown anything, and then
+only the visitor's first name and their host there: never an email, a phone number, a
+citizenship or a visit history. Someone on record who sees a company for the first time goes
+through as someone new; when the name and their own company (or email or phone) match their
+record, the visit goes on that record, which is left as it was, and otherwise the desk has a
+new visitor to look at and merge. A name tried against one company after another (three
+misses in ten minutes, however it is spelled) is given up on for a while, and a visitor
+caught by that is sent to the desk. The kiosk asks a visitor on record only for what their
+record lacks, and never changes what it has. It answers only to a full name (two words),
+tolerating case, accents, word order and one typo per name. Lookups, check-ins and check-outs
+are rate-limited per kiosk, and a returning visitor's check-in can only be for someone a
+lookup just found.
 
 ## Equipment Checkout and other systems
 

@@ -111,6 +111,15 @@ function readOid(node) {
 
 const readInt = (node) => node.content.reduce((n, byte) => n * 256 + byte, 0);
 
+// How many rounds of key derivation a PFX may ask for. Tools write thousands to a couple of
+// million; the count is the file's own word, and the work is done before anything else can
+// run, so a file asking for billions would stop the whole app.
+const MAX_ITERATIONS = 10000000;
+function sensibleIterations(n) {
+  if (!Number.isInteger(n) || n < 1 || n > MAX_ITERATIONS) throw fail(400, "The PFX asks for more key-derivation rounds than this app will do. Export it again with the usual settings.");
+  return n;
+}
+
 /** An OCTET STRING's bytes, joining the pieces of a constructed one. */
 function readOctets(node) {
   if (node.tag === 0x04 || node.tag === 0x80) return node.content;
@@ -336,7 +345,7 @@ function decrypt(algNode, data, password) {
       if (readOid(kdfOid) !== OID.pbkdf2) throw fail(400, "The PFX uses a key derivation this app can't read.");
       const kp = children(kdfParams);
       const salt = readOctets(kp[0]);
-      const iterations = readInt(kp[1]);
+      const iterations = sensibleIterations(readInt(kp[1]));
       let prf = "sha1";
       for (const extra of kp.slice(2)) if (extra.tag === 0x30) prf = PRFS[readOid(children(extra)[0])] || null;
       const [cipherOid, ivNode] = children(scheme);
@@ -350,7 +359,7 @@ function decrypt(algNode, data, password) {
     if (!pbe) throw fail(400, "The PFX is encrypted with a cipher this app can't read.");
     const [saltNode, iterNode] = children(params);
     const salt = readOctets(saltNode);
-    const iterations = readInt(iterNode);
+    const iterations = sensibleIterations(readInt(iterNode));
     const pw = bmpPassword(password);
     const key = pkcs12Kdf(pw, salt, iterations, 1, pbe.key, "sha1");
     const iv = pkcs12Kdf(pw, salt, iterations, 2, 8, "sha1");
@@ -370,7 +379,7 @@ function checkMac(macData, authSafe, password) {
   const hash = HASHES[readOid(children(algId)[0])];
   if (!hash) throw fail(400, "The PFX uses an integrity check this app can't read.");
   const salt = readOctets(saltNode);
-  const iterations = iterNode ? readInt(iterNode) : 1;
+  const iterations = iterNode ? sensibleIterations(readInt(iterNode)) : 1;
   const expected = readOctets(digestNode);
   const size = crypto.createHash(hash).digest().length;
   // An empty password is written either as nothing or as two zero bytes, depending on the tool.

@@ -456,6 +456,11 @@ function createAuth({ store, roles, sites = { exists: () => true }, audit = () =
       // Once per block: the address, and for how long (each attempt it refuses isn't recorded).
       onBlock: (req, seconds) => log(req, "auth.address_blocked", req.ip || "unknown address", `too many failed sign-ins from this address; refused for ${Math.ceil(seconds / 60)} minutes`, null) });
     router.use(["/api/auth/setup", "/api/auth/login", "/api/auth/login/mfa", "/api/auth/login/recovery", "/api/auth/passkeys/login/verify"], limiter.middleware);
+    // The steps that start a sign-in hand a challenge to anyone who asks, and only so many are
+    // held at once: each address gets plenty for an office behind it, not thousands, so nobody
+    // can push other people's sign-ins out (or fill the log through the Microsoft callback).
+    const starts = createRateLimiter({ maxFailures: LOGIN_RATE_LIMIT * 15 });
+    router.use(["/api/auth/passkeys/login/options", "/api/auth/entra/start", "/api/auth/entra/callback"], starts.every);
   }
 
   /** What the sign-in page needs to know about Entra: whether to show the button, and its label. */
@@ -552,8 +557,7 @@ function createAuth({ store, roles, sites = { exists: () => true }, audit = () =
       return invalid();
     }
 
-    // The password is checked before the lockout is mentioned, so a locked account with a
-    // wrong password answers exactly like an unknown username.
+    // A locked account with a wrong password answers exactly like an unknown username.
     if (!auth.verifyPassword(password, user.passwordHash)) {
       const lockedAlready = isLockedOut(user);
       const locks = !lockedAlready && registerFailure(user);
@@ -561,20 +565,23 @@ function createAuth({ store, roles, sites = { exists: () => true }, audit = () =
       return invalid();
     }
 
+    // A locked account answers the right password as it does a wrong one. Saying "locked" only
+    // to the right password would confirm a guess made during the lock, and the lock would slow
+    // nothing down. The audit log says which it was.
     if (isLockedOut(user)) {
-      const mins = Math.ceil((user.lockedUntil - Date.now()) / 60000);
       logFailure(req, user, "right password, but the account is locked after too many failed attempts");
-      return res.status(429).json({ error: `Too many failed attempts. Try again in ${mins} minute(s).` });
+      return invalid();
     }
 
-    clearFailures(user);
-
     if (user.mfaEnrolled && user.totpSecret) {
+      // The failed attempts stay counted until the code is right as well: were the right password
+      // to clear them, someone who has it could guess codes for ever, four at a time.
       const pendingToken = auth.randomToken(24);
       pendingLogins.set(pendingToken, { userId: user.id, expiresAt: Date.now() + PENDING_LOGIN_TTL_MS });
       return res.json({ ok: true, mfaRequired: true, pendingToken });
     }
 
+    clearFailures(user);
     const session = createSession(user.id, req);
     updateUser(user.id, { lastLoginAt: Date.now() });
     log(req, "auth.login", user.username, "password", user.username);
@@ -712,8 +719,20 @@ function createAuth({ store, roles, sites = { exists: () => true }, audit = () =
     const patch = { entraOid: identity.oid, displayName: identity.name || null, email: identity.email || null, lastLoginAt: Date.now() };
     // App roles in the sign-in replace the stored ones: every one that matches.
     const claimed = (identity.roles && identity.roles.length ? identity.roles : identity.role ? [identity.role] : []).filter((id) => roles.isAssignable(id));
-    if (claimed.length) Object.assign(patch, cleanRoles(claimed));
-    if (user) return { user: updateUser(user.id, patch) };
+    // rolesFromEntra: the stored roles are the app roles' doing, not an administrator's here.
+    if (claimed.length) Object.assign(patch, cleanRoles(claimed), { rolesFromEntra: true });
+    if (user) {
+      // Roles that came from app roles go when the app roles do: taking someone's app role away
+      // in Entra takes the access away here at their next sign-in, down to the default role, or
+      // to none when there is no default. (Roles an administrator set here are left alone, and
+      // the last administrator is never taken away this way.)
+      if (!claimed.length && user.rolesFromEntra && !(isAdminUser(user) && users.filter(isAdminUser).length === 1)) {
+        if (cfg.defaultRole === "none") return { refused: `${user.username} no longer has a role in this app. Ask an administrator to give it one.` };
+        Object.assign(patch, cleanRoles([cfg.defaultRole]), { rolesFromEntra: false });
+        return { user: updateUser(user.id, patch), lostRoles: rolesOf(user) };
+      }
+      return { user: updateUser(user.id, patch) };
+    }
 
     const role = patch.role || (cfg.defaultRole !== "none" ? cfg.defaultRole : null);
     if (!role) return { refused: `${identity.username || "This account"} has not been given access. Ask an administrator to add it under Settings > Users.` };
@@ -762,6 +781,7 @@ function createAuth({ store, roles, sites = { exists: () => true }, audit = () =
       return entraFail(res, result.refused);
     }
     if (result.created) log(req, "user.add", result.user.username, `roles ${rolesOf(result.user).join(", ")}, created at first Microsoft sign-in`, result.user.username);
+    if (result.lostRoles) log(req, "user.role", result.user.username, `${result.lostRoles.join(", ")} to ${rolesOf(result.user).join(", ")}: its app role in Entra is gone`, result.user.username);
     log(req, "auth.login", result.user.username, "Microsoft Entra ID", result.user.username);
     const session = createSession(result.user.id, req);
     res.setHeader("Set-Cookie", [entraStateCookie(res, "", 0), sessionCookieValue(session.id, res)]);
@@ -900,10 +920,9 @@ function createAuth({ store, roles, sites = { exists: () => true }, audit = () =
       logFailure(req, null, "a passkey this app doesn't know");
       return refuse();
     }
+    // A lock after wrong passwords doesn't stop a passkey: nobody guesses one, and anyone who
+    // knows a username could otherwise keep its owner out by typing wrong passwords.
     const { user, passkey } = found;
-    if (isLockedOut(user)) {
-      return res.status(429).json({ error: "Too many failed attempts. Try again later." });
-    }
     let verification;
     try {
       verification = await webauthn.verifyAuthenticationResponse({
@@ -1094,7 +1113,7 @@ function createAuth({ store, roles, sites = { exists: () => true }, audit = () =
     // An Entra account is added by its sign-in name (UPN) and linked at first sign-in.
     if (req.body?.provider === "entra") {
       const upn = username.toLowerCase();
-      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(upn) || upn.length > 254) {
+      if (upn.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(upn)) {
         return res.status(400).json({ error: "Enter the person's Microsoft sign-in name, such as jane@contoso.com." });
       }
       if (findUser(upn)) {
@@ -1183,7 +1202,7 @@ function createAuth({ store, roles, sites = { exists: () => true }, audit = () =
     }
 
     // An administrator has every site.
-    const updated = updateUser(target.id, { ...given, ...(given.role === "admin" ? { sites: null } : {}) });
+    const updated = updateUser(target.id, { ...given, rolesFromEntra: false, ...(given.role === "admin" ? { sites: null } : {}) });
     log(req, "user.role", target.username, `${rolesOf(target).join(", ")} to ${given.roles.join(", ")}`);
     return res.json({ ok: true, user: publicUser(updated) });
   });
@@ -1229,12 +1248,15 @@ function createAuth({ store, roles, sites = { exists: () => true }, audit = () =
       return res.status(404).json({ error: "User not found." });
     }
 
+    // Passkeys go too: one added by whoever got into the account would otherwise still sign
+    // them in, with no password or code, after everything else had been reset.
+    const passkeys = (target.passkeys || []).length;
     updateUser(target.id, {
       totpSecret: null, pendingTotpSecret: null, mfaEnrolled: false,
-      recoveryCodes: [], lastTotpCounter: 0, failedAttempts: 0, lockedUntil: null
+      recoveryCodes: [], lastTotpCounter: 0, failedAttempts: 0, lockedUntil: null, passkeys: []
     });
     destroySessionsForUser(target.id);
-    log(req, "user.reset_mfa", target.username, "two-factor cleared and sessions ended by an administrator");
+    log(req, "user.reset_mfa", target.username, `two-factor cleared${passkeys ? `, ${passkeys} passkey${passkeys === 1 ? "" : "s"} removed` : ""} and sessions ended by an administrator`);
     return res.json({ ok: true });
   });
 
@@ -1247,12 +1269,17 @@ function createAuth({ store, roles, sites = { exists: () => true }, audit = () =
     if (target.provider === "entra") {
       return res.status(400).json({ error: "This account signs in with Microsoft and has no password here." });
     }
+    // Your own password is changed under Account, which asks for the current one: a session
+    // someone else got hold of can't make itself a password here.
+    if (target.id === req.user.id) {
+      return res.status(400).json({ error: "Change your own password under Account: it asks for your current one." });
+    }
     const next = String(req.body?.password || "");
     if (next.length < 12) {
       return res.status(400).json({ error: "Password must be at least 12 characters." });
     }
     updateUser(target.id, { passwordHash: auth.hashPassword(next), failedAttempts: 0, lockedUntil: null });
-    const ended = target.id === req.user.id ? 0 : destroySessionsForUser(target.id);
+    const ended = destroySessionsForUser(target.id);
     log(req, "user.reset_password", target.username, ended ? `by an administrator; ${ended} session(s) ended` : "by an administrator");
     return res.json({ ok: true });
   });

@@ -208,6 +208,33 @@ function createClearanceRoutes({ access, clearance, directory, visitors, badges 
   });
 
   /**
+   * The Security role corrects the name of someone whose clearance it has validated (they
+   * married, or it was misspelled): the validation stays, since Security is who checked it.
+   * Only the name, and only on a record with a validated clearance; any other change to a
+   * record is for those who edit the directory or visitors. Anyone else renaming them takes
+   * the validation off (visitors.js, directory.js).
+   */
+  router.post("/api/clearance/rename", security, (req, res) => {
+    const body = req.body || {};
+    const kind = kindOf(body.kind);
+    const id = positiveInt(body.id);
+    const holder = id && visibleHolder(req, kind, id);
+    if (!holder) throw fail(404, kind === "person" ? "No such person." : "No such visitor.");
+    if (!holder.clearanceValidatedAt) throw fail(409, `${nameOf(holder)} has no validated clearance: their name is changed on their record, by those who edit it.`);
+    const firstName = String(body.firstName ?? "").trim();
+    const lastName = String(body.lastName ?? "").trim();
+    if (!firstName || !lastName) throw fail(400, "Give the first and last name.");
+    const patch = { firstName, lastName };
+    const record = kind === "person"
+      ? directory.updatePerson(id, patch, { callerSites: req.ctx.sites, keepValidation: true })
+      : visitors.update(id, patch, { sites: req.ctx.sites, keepValidation: true });
+    const was = `${holder.firstName} ${holder.lastName}`;
+    const now = `${record.firstName} ${record.lastName}`;
+    if (was !== now) auditFrom(req, "clearance.rename", now, `${kind}; renamed from ${was} by the Security role; still validated`);
+    res.json({ ok: true, firstName: record.firstName, lastName: record.lastName, changed: was !== now });
+  });
+
+  /**
    * Debriefs someone with a validated clearance: it is removed as of the date given, leaving
    * them Uncleared or at a lower level. Answers with the badges they still hold that the new
    * level doesn't cover, to be taken back.

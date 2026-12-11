@@ -9,7 +9,9 @@ const k = {
   configAt: 0,
   companies: null,     // this site's tenants, fetched when needed
   companiesAt: 0,
-  match: null,         // the visitor found by name: { ref, firstName, companies }
+  mode: null,          // "in" or "out" on the screen that asks who they are visiting
+  asking: false,       // a lookup is under way
+  match: null,         // the visitor found by name at the company they chose: { ref, firstName, needs, companyId, companyName, hostId, hostName }
   flow: null,          // "new" or "change" on the details screen
   company: null,       // { id, name } chosen on the details screen
   hostId: null,        // chosen host, or null for "not sure"
@@ -73,7 +75,7 @@ function el(tag, attrs = {}, ...children) {
 
 // How far along a visit each screen is, so the next one comes in from the side it's going:
 // onward from the right, back from the left, and a fresh start just fades in (kiosk.css).
-const SCREEN_ORDER = { pair: 0, welcome: 0, which: 1, "out-which": 1, confirm: 2, "pick-company": 2, "out-confirm": 2, details: 3, "visit-info": 4, done: 5, reception: 5 };
+const SCREEN_ORDER = { pair: 0, welcome: 0, who: 1, confirm: 2, "out-confirm": 2, details: 3, "visit-info": 4, done: 5, reception: 5 };
 
 function show(id) {
   const current = [...document.querySelectorAll(".screen")].find((s) => !s.hidden);
@@ -168,13 +170,15 @@ function home() {
     return;
   }
   k.match = null;
+  k.mode = null;
+  k.asking = false;
   k.flow = null;
   k.company = null;
   k.hostId = null;
   k.outMatch = null;
   k.pending = null;
   for (const input of document.querySelectorAll("input")) if (input.id !== "pair-code") input.value = "";
-  for (const id of ["name-error", "details-error", "info-error"]) setError(id, "");
+  for (const id of ["name-error", "who-error", "details-error", "info-error"]) setError(id, "");
   show("welcome");
   loadConfig().catch(() => {});
 }
@@ -195,70 +199,62 @@ function needsFullName() {
   return false;
 }
 
-$("name-form").addEventListener("submit", async (e) => {
+// Checking in or out starts the same way: their name, then who they are visiting (or visited).
+// The kiosk asks that; it never shows it, so a name alone tells nobody where someone goes.
+$("name-form").addEventListener("submit", (e) => {
   e.preventDefault();
   setError("name-error", "");
-  if (needsFullName()) return;
-  const done = busy($("checkin-btn"));
-  try {
-    const { matches } = await api("/lookup", { name: typedName() });
-    if (!matches.length) return openDetails("new");
-    if (matches.length === 1) return chooseVisitor(matches[0]);
-    showWhich(matches);
-  } catch (error) {
-    if (error.status !== 401) setError("name-error", error.message);
-  } finally {
-    done();
-  }
+  if (!needsFullName()) openWho("in");
 });
 
-$("checkout-btn").addEventListener("click", async () => {
+$("checkout-btn").addEventListener("click", () => {
   setError("name-error", "");
-  if (needsFullName()) return;
-  const done = busy($("checkout-btn"));
-  try {
-    const { matches } = await api("/checkout/lookup", { name: typedName() });
-    if (!matches.length) {
-      showReception("We couldn't find a visit under that name", "Please see reception and they'll check you out.");
-      return;
-    }
-    if (matches.length === 1) return confirmCheckout(matches[0]);
-    const list = $("out-list");
-    list.replaceChildren(...matches.map((m) => el("button", { type: "button", class: "choice", onclick: () => confirmCheckout(m) },
-      el("strong", { text: m.firstName }), el("span", { text: `Visiting ${m.companyName}` }))));
-    show("out-which");
-  } catch (error) {
-    if (error.status !== 401) setError("name-error", error.message);
-  } finally {
-    done();
-  }
+  if (!needsFullName()) openWho("out");
 });
+
+async function openWho(mode) {
+  k.mode = mode;
+  k.asking = false;
+  $("who-title").textContent = mode === "in" ? "Who are you visiting?" : "Who did you visit?";
+  $("who-search").value = "";
+  $("who-list").replaceChildren();
+  setError("who-error", "");
+  show("who");
+  setTimeout(() => $("who-search").focus(), 60);
+  try {
+    await loadCompanies();
+    renderCompanyList($("who-search"), $("who-list"), chooseWho);
+  } catch (error) {
+    if (error.status !== 401) setError("who-error", error.message);
+  }
+}
+
+$("who-search").addEventListener("input", () => renderCompanyList($("who-search"), $("who-list"), chooseWho));
+
+async function chooseWho(company) {
+  if (k.asking) return;
+  k.asking = true;
+  setError("who-error", "");
+  try {
+    if (k.mode === "out") {
+      const { matches } = await api("/checkout/lookup", { name: typedName(), companyId: company.id });
+      // One answer whether the name, the company or both are wrong.
+      if (!matches.length) return showReception("We couldn't find that visit", "Please see reception and they'll check you out.");
+      return confirmCheckout({ ...matches[0], companyName: company.name });
+    }
+    const { matches } = await api("/lookup", { name: typedName(), companyId: company.id });
+    if (!matches.length) return openDetails("new", company);
+    k.match = matches[0];
+    return showConfirm(k.match);
+  } catch (error) {
+    if (error.status !== 401) setError("who-error", error.message);
+    return null;
+  } finally {
+    k.asking = false;
+  }
+}
 
 // --- returning visitors ---------------------------------------------------------------------
-
-function showWhich(matches) {
-  const list = $("which-list");
-  list.replaceChildren(...matches.map((m) => el("button", { type: "button", class: "choice", onclick: () => chooseVisitor(m) },
-    el("strong", { text: m.firstName }),
-    el("span", { text: m.companies.length ? `Visits ${m.companies.map((c) => c.companyName).join(", ")}` : "Hasn't visited this building before" }))));
-  show("which");
-}
-
-$("which").querySelector("[data-action=new]").addEventListener("click", () => openDetails("new"));
-
-function chooseVisitor(match) {
-  k.match = match;
-  // Expected today: their event's company and host, to confirm.
-  if (match.companies.length === 1 || match.companies[0]?.expected) return showConfirm(match.companies[0]);
-  if (!match.companies.length) return openDetails("change");
-  $("pick-company-title").textContent = `Welcome back, ${match.firstName}`;
-  const list = $("pick-company-list");
-  list.replaceChildren(
-    ...match.companies.map((c) => el("button", { type: "button", class: "choice", onclick: () => askVisitInfo({ ref: match.ref, companyId: c.companyId, hostId: c.hostId }, match.needs) },
-      el("strong", { text: c.companyName }), c.hostName ? el("span", { text: `Host: ${c.hostName}` }) : null)),
-    el("button", { type: "button", class: "choice", onclick: () => openDetails("change") }, el("strong", { text: "Someone else" }), el("span", { text: "A different company or host" })));
-  show("pick-company");
-}
 
 function showConfirm(link) {
   $("confirm-title").textContent = `Welcome back, ${k.match.firstName}`;
@@ -268,9 +264,9 @@ function showConfirm(link) {
   show("confirm");
 }
 
-$("confirm-change").addEventListener("click", () => openDetails("change"));
+$("confirm-change").addEventListener("click", () => openDetails("change", { id: k.match.companyId, name: k.match.companyName }));
 
-// --- the details screen: new visitors, and returning ones going somewhere else ----------------
+// --- the details screen: new visitors, and returning ones seeing someone else -----------------
 
 async function loadCompanies() {
   if (k.companies && Date.now() - k.companiesAt < 5 * 60 * 1000) return k.companies;
@@ -281,20 +277,22 @@ async function loadCompanies() {
 
 const fold = (s) => String(s || "").normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase();
 
-function renderCompanies() {
-  const q = fold($("company-search").value.trim());
+/** This site's companies matching what is typed in `search`, as buttons in `list`. */
+function renderCompanyList(search, list, choose) {
+  const q = fold(search.value.trim());
   const all = k.companies || [];
   let shown = q ? all.filter((c) => fold(c.name).split(/\s+/).some((w) => w.startsWith(q)) || fold(c.name).includes(q)) : all;
-  const list = $("company-list");
   if (!q && all.length > 12) {
     list.replaceChildren(el("p", { class: "empty", text: "Type a few letters of the company's name." }));
     return;
   }
   shown = shown.slice(0, 24);
   list.replaceChildren(...(shown.length
-    ? shown.map((c) => el("button", { type: "button", class: "choice", onclick: () => chooseCompany(c) }, el("strong", { text: c.name })))
+    ? shown.map((c) => el("button", { type: "button", class: "choice", onclick: () => choose(c) }, el("strong", { text: c.name })))
     : [el("p", { class: "empty", text: "No company here by that name. Please check the spelling, or see reception." })]));
 }
+
+const renderCompanies = () => renderCompanyList($("company-search"), $("company-list"), chooseCompany);
 
 $("company-search").addEventListener("input", renderCompanies);
 
@@ -342,13 +340,14 @@ $("company-clear").addEventListener("click", () => {
   $("company-search").focus();
 });
 
-async function openDetails(flow) {
+/** `company`: the one they have chosen already, to start from (they can change it). */
+async function openDetails(flow, company = null) {
   k.flow = flow;
   k.company = null;
   k.hostId = null;
   const isNew = flow === "new";
   $("about-you").hidden = !isNew;
-  $("details-title").textContent = isNew ? "Nice to meet you" : `Where are you headed, ${k.match.firstName}?`;
+  $("details-title").textContent = isNew ? "A few details" : `Who are you seeing, ${k.match.firstName}?`;
   if (isNew) {
     const words = typedName().split(" ");
     $("first-name").value = words[0] || "";
@@ -364,7 +363,8 @@ async function openDetails(flow) {
   $("host-picker").hidden = true;
   setError("details-error", "");
   show("details");
-  if (!isNew) setTimeout(() => $("company-search").focus(), 60);
+  if (company) chooseCompany(company);
+  else if (!isNew) setTimeout(() => $("company-search").focus(), 60);
   try {
     await loadCompanies();
     renderCompanies();

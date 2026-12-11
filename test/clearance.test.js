@@ -64,6 +64,7 @@ function inProcess() {
   check("request: and an error never repeats them", throwsStatus(() => clearance.requestValidation({ kind: "person", id: person.id, last4: "12345" }), 400, /^(?!.*12345)/) === true);
   check("request: nor a whole SSN, or digits beside the word, digits given or not", throwsStatus(() => clearance.requestValidation({ kind: "person", id: person.id, note: "SSN 123-45-6789" }), 400, /note/) === true
     && throwsStatus(() => clearance.requestValidation({ kind: "person", id: person.id, note: "her social ends in 6042" }), 400, /note/) === true);
+  check("request: nor four digits beside the other names for them, the box left empty", ["last four 6042", "Last 4: 6042", "last-4 is 6042", "digits 6042", "SS# 6042"].every((note) => throwsStatus(() => clearance.requestValidation({ kind: "person", id: person.id, note }), 400, /note/) === true));
   check("request: the digits can't go in the note, which is kept", throwsStatus(() => clearance.requestValidation({ kind: "person", id: person.id, last4: DIGITS, note: `SSN ends 60-42` }), 400, /note/) === true);
   check("request: nothing is kept from a refused request", clearance.openCount() === 0);
 
@@ -552,6 +553,71 @@ async function overHttp() {
 
   check("roles: badge access has a manage level", (await admin.get("/api/roles")).data.badgeLevels.join() === "none,read,edit,manage"
     && (await admin.get("/api/roles")).data.roles.find((x) => x.id === "security").badges === "manage" && (await admin.get("/api/roles")).data.roles.find((x) => x.id === "frontdesk").badges === "edit");
+
+  {
+    // A validated clearance belongs to the name Security validated. Renamed, by anyone, it is no
+    // longer validated, and the person goes in Security's queue to be validated under the new name.
+    const queueFor = async (name) => (await security.get("/api/clearance/requests")).data.requests.filter((x) => x.name === name);
+    const rita = (await manager.post("/api/people", { firstName: "Rita", lastName: "Renamed", companyId: acme.id })).data.person;
+    await security.post("/api/clearance/validate", { kind: "person", id: rita.id, levelId: L.TS.id, granted: "2025-01-02" });
+    r = await manager.put(`/api/people/${rita.id}`, { firstName: "RITA", lastName: "  Renamed " });
+    check("rename: capitals and spacing aren't a rename", r.status === 200 && r.data.person.clearanceStatus === "validated" && r.data.validationCleared === undefined);
+    r = await manager.put(`/api/people/${rita.id}`, { jobTitle: "Analyst" });
+    check("rename: nor is another field changing", r.data.person.clearanceStatus === "validated" && !r.data.validationCleared);
+    r = await manager.put(`/api/people/${rita.id}`, { firstName: "Mallory", lastName: "Renamed" });
+    check("rename: a person's validated clearance is cleared, and the one saving is told", r.status === 200 && r.data.validationCleared === true && r.data.person.clearanceStatus === "requested", JSON.stringify(r.data));
+    const after = (await security.get(`/api/people/${rita.id}`)).data.person;
+    check("rename: the level stays on record, unvalidated, for Security to check again", after.clearanceLevel === L.TS.id && !after.clearanceValidatedAt && !after.clearanceValidatedBy, JSON.stringify(after));
+    const q = await queueFor("Mallory Renamed");
+    check("rename: they are in Security's queue, saying who they were", q.length === 1 && /Renamed from Rita Renamed to Mallory Renamed/i.test(q[0].note) && q[0].digitsHeld === false, JSON.stringify(q));
+    r = await admin.get("/api/audit?limit=200");
+    check("rename: in the audit log, without the level", r.data.entries.some((e) => e.action === "clearance.validation_cleared" && e.target === "Mallory Renamed" && /person; renamed from Rita Renamed; put in Security's queue/i.test(e.detail) && !/TS/.test(e.detail)));
+    r = await security.post("/api/clearance/validate", { kind: "person", id: rita.id, levelId: L.TS.id, granted: "2025-01-02" });
+    check("rename: Security validates under the new name, which closes the request", r.status === 200 && (await queueFor("Mallory Renamed")).length === 0 && (await manager.get(`/api/people/${rita.id}`)).data.person.clearanceStatus === "validated");
+    r = await manager.put(`/api/people/${rita.id}`, { lastName: "Renamed-Married" });
+    check("rename: each time the name changes", r.data.validationCleared === true && r.data.person.clearanceStatus === "requested" && (await queueFor("Mallory Renamed-Married")).length === 1);
+
+    {
+      // Security corrects a name itself, and the validation stays: it is who validated it.
+      const sal = (await manager.post("/api/people", { firstName: "Sal", lastName: "Single", companyId: acme.id })).data.person;
+      check("rename by Security: only for someone with a validated clearance", (await security.post("/api/clearance/rename", { kind: "person", id: sal.id, firstName: "Sal", lastName: "Married" })).status === 409);
+      await security.post("/api/clearance/validate", { kind: "person", id: sal.id, levelId: L.Secret.id, granted: "2025-01-02" });
+      const stamp = (await security.get(`/api/people/${sal.id}`)).data.person.clearanceValidatedAt;
+      check("rename by Security: not for a manager, an administrator or the desk", (await manager.post("/api/clearance/rename", { kind: "person", id: sal.id, firstName: "Sal", lastName: "Married" })).status === 403
+        && (await admin.post("/api/clearance/rename", { kind: "person", id: sal.id, firstName: "Sal", lastName: "Married" })).status === 403 && (await desk.post("/api/clearance/rename", { kind: "person", id: sal.id, firstName: "Sal", lastName: "Married" })).status === 403);
+      check("rename by Security: nor Security at another site, and both names are needed", (await riverSecurity.post("/api/clearance/rename", { kind: "person", id: sal.id, firstName: "Sal", lastName: "Married" })).status === 404
+        && (await security.post("/api/clearance/rename", { kind: "person", id: sal.id, firstName: "Sal", lastName: " " })).status === 400);
+      check("rename by Security: Security alone still can't edit the record itself", (await security.put(`/api/people/${sal.id}`, { lastName: "Married" })).status === 403);
+      r = await security.post("/api/clearance/rename", { kind: "person", id: sal.id, firstName: "Sal", lastName: "Married" });
+      const kept = (await security.get(`/api/people/${sal.id}`)).data.person;
+      check("rename by Security: the name changes and the clearance stays validated, as it was", r.status === 200 && r.data.changed === true && kept.lastName === "Married" && kept.clearanceStatus === "validated" && kept.clearanceValidatedAt === stamp
+        && kept.clearanceLevel === L.Secret.id && (await queueFor("Sal Married")).length === 0, JSON.stringify([r.data, kept.clearanceStatus]));
+      r = await admin.get("/api/audit?limit=200");
+      check("rename by Security: in the audit log, with who they were", r.data.entries.some((e) => e.action === "clearance.rename" && e.target === "Sal Married" && /person; renamed from Sal Single by the Security role; still validated/.test(e.detail)));
+      const vee = (await desk.post("/api/visitors", { firstName: "Vee", lastName: "Visitor" })).data.visitor;
+      await security.post("/api/clearance/validate", { kind: "visitor", id: vee.id, levelId: L.Secret.id, granted: "2025-01-02" });
+      r = await security.post("/api/clearance/rename", { kind: "visitor", id: vee.id, firstName: "Vee", lastName: "Renamed" });
+      check("rename by Security: a visitor's too", r.status === 200 && (await security.get(`/api/visitors/${vee.id}`)).data.visitor.clearanceStatus === "validated" && (await security.get(`/api/visitors/${vee.id}`)).data.visitor.lastName === "Renamed");
+      // An account that is Security and also edits the directory keeps it on an ordinary save.
+      pw.secmanager = password();
+      await admin.post("/api/users", { username: "secmanager", password: pw.secmanager, roles: ["security", "manager"] });
+      const both = await as("secmanager");
+      r = await both.put(`/api/people/${sal.id}`, { lastName: "Married-Again" });
+      check("rename by Security: an account with the Security role and another keeps it on an ordinary save", r.status === 200 && !r.data.validationCleared && r.data.person.clearanceStatus === "validated", JSON.stringify([r.status, r.data.validationCleared, r.data.person?.clearanceStatus]));
+      check("rename by Security: which is noted too", (await admin.get("/api/audit?limit=200")).data.entries.some((e) => e.action === "clearance.validation_kept" && e.target === "Sal Married-Again"));
+      r = await manager.put(`/api/people/${sal.id}`, { lastName: "Someone-Else" });
+      check("rename by Security: anyone else's still takes the validation off", r.data.validationCleared === true && r.data.person.clearanceStatus === "requested");
+    }
+    const vic2 = (await desk.post("/api/visitors", { firstName: "Vera", lastName: "Visiting" })).data.visitor;
+    await security.post("/api/clearance/validate", { kind: "visitor", id: vic2.id, levelId: L.Secret.id, granted: "2025-01-02" });
+    await desk.post("/api/clearance/requests", { kind: "visitor", id: vic2.id, note: "Back next week" });
+    r = await desk.put(`/api/visitors/${vic2.id}`, { firstName: "Eve", lastName: "Else" });
+    const waiting = await queueFor("Eve Else");
+    check("rename: a visitor's too; a request already waiting stays as it was", r.status === 200 && r.data.validationCleared === true && waiting.length === 1 && waiting[0].note === "Back next week", JSON.stringify([r.data.validationCleared, waiting]));
+    const plain = (await desk.post("/api/visitors", { firstName: "Nora", lastName: "Nothing" })).data.visitor;
+    r = await desk.put(`/api/visitors/${plain.id}`, { lastName: "Something" });
+    check("rename: nothing to clear for someone with no validated clearance", r.status === 200 && !r.data.validationCleared && (await queueFor("Nora Something")).length === 0);
+  }
 
   // Where the digits must never be.
   const audit = await admin.get("/api/audit?limit=500");

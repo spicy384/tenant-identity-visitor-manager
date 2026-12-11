@@ -162,8 +162,9 @@ function createFacilityRoutes({ access, facilities, leases, directory, sites, au
     const image = facilities.planImage(req.params.ref, scoped(req));
     if (!image) throw fail(404, "No such floor plan.");
     res.setHeader("Content-Type", image.type);
-    // The ref changes with every upload, so a plan can be kept for as long as it lasts.
-    res.setHeader("Cache-Control", "private, max-age=31536000, immutable");
+    // Kept by the browser but checked with the server each time (the answer is "unchanged" while
+    // it is): a plan isn't shown from a shared computer's cache once its viewer has signed out.
+    res.setHeader("Cache-Control", "private, no-cache");
     res.send(image.data);
   });
 

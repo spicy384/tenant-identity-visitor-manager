@@ -680,6 +680,18 @@ async function main() {
   check("company leases: not for a role that can't see leases", (await desk.get(`/api/leases?companyId=${hooli.id}`)).status === 403);
   check("documents: not opened from another site", (await elsewhereManager.raw(`/api/lease-documents/${harborDoc.ref}`)).status === 404);
   check("documents: nor added there", (await elsewhereManager.upload(`/api/leases/${harborLease.id}/documents?name=x.pdf&kind=agreement`, Buffer.from("%PDF-1.4 x"))).status === 404);
+  // An account limited to other sites, and a company that isn't at them (found in a security review).
+  const roomless = (await manager.post("/api/leases", { companyId: hooli.id, rentMode: "fixed", monthlyRent: 700, startDate: "2025-01-01", reference: "H-roomless" })).data.lease;
+  check("site limits: a lease with no offices follows its company's sites, not everyone's", (await manager.get(`/api/leases/${roomless.id}`)).status === 200 && (await elsewhereManager.get(`/api/leases/${roomless.id}`)).status === 404
+    && !(await elsewhereManager.get("/api/leases")).data.leases.some((l) => l.id === roomless.id) && (await elsewhereManager.put(`/api/leases/${roomless.id}`, { monthlyRent: 1 })).status === 404);
+  r = await elsewhereManager.post("/api/leases", { companyId: hooli.id, rentMode: "fixed", monthlyRent: 700, startDate: "2025-01-01" });
+  check("site limits: no lease for a company at another site", r.status === 400 && /Choose the company/.test(r.data.error) && !JSON.stringify(r.data).includes("Hooli"), JSON.stringify(r.data));
+  const sneaky = [`${"0".repeat(200)}${hooli.id}`, true, [hooli.id], { id: hooli.id }];
+  const tried = [];
+  for (const companyId of sneaky) tried.push((await elsewhereManager.post("/api/charges", { companyId, date: "2026-02-10", description: "Not theirs", quantity: 1, rate: 5 })).status);
+  check("site limits: no charge for one either, however its id is written", tried.join() === "400,400,400,400" && (await elsewhereManager.post("/api/charges", { companyId: hooli.id, date: "2026-02-10", description: "Not theirs", quantity: 1, rate: 5 })).status === 404
+    && !(await manager.get(`/api/charges?companyId=${hooli.id}`)).data.charges.some((c) => c.description === "Not theirs"), tried.join());
+  check("site limits: a charge by a plain id, a number or its digits, still works", (await manager.post("/api/charges", { companyId: String(hooli.id), date: "2026-02-11", description: "By digits", quantity: 1, rate: 5 })).status === 200);
   // --- a room shared between companies -----------------------------------------------------------------
   {
   const { escalate } = require("../rent-terms");

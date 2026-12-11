@@ -9,6 +9,7 @@
  */
 const DEFAULT_WINDOW_MS = 15 * 60 * 1000;
 const DEFAULT_MAX_FAILURES = 20;
+const MAX_BUCKETS = 10000;
 
 /** The client address as Express resolves it, honoring the app's "trust proxy" setting. */
 function clientAddress(req) {
@@ -41,8 +42,20 @@ function createRateLimiter({ windowMs = DEFAULT_WINDOW_MS, maxFailures = DEFAULT
     return 0;
   }
 
+  // Idle buckets are dropped as the map grows, however the limiter is used (the /api/v1 key
+  // check counts by hand), at most every few seconds; and past any sensible size the map is
+  // started over, so addresses made up by the thousand can't fill the memory.
+  let pruned = 0;
+  function tidy() {
+    if (buckets.size <= MAX_BUCKETS || now() - pruned < 5000) return;
+    pruned = now();
+    prune();
+    if (buckets.size > MAX_BUCKETS * 10) buckets.clear();
+  }
+
   function recordFailure(key) {
     bucket(key).failures.push(now());
+    tidy();
   }
 
   function reset(key) {
@@ -72,12 +85,27 @@ function createRateLimiter({ windowMs = DEFAULT_WINDOW_MS, maxFailures = DEFAULT
     res.on("finish", () => {
       // Only a refused credential counts: a validation error or "setup already done" is not an attempt.
       if (res.statusCode === 401 || res.statusCode === 403) recordFailure(key);
-      if (buckets.size > 10000) prune();
     });
     next();
   }
 
-  return { middleware, retryAfter, recordFailure, reset, prune, size: () => buckets.size, clientAddress: keyFor };
+  /**
+   * Express middleware that counts every request, not only the refused: for steps that hand
+   * something out to anyone who asks (a sign-in challenge), so no one address can ask for
+   * thousands and crowd out the people signing in.
+   */
+  function every(req, res, next) {
+    const key = keyFor(req);
+    const wait = retryAfter(key);
+    if (wait > 0) {
+      res.setHeader("Retry-After", String(wait));
+      return res.status(429).json({ error: `Too many sign-in attempts from your address. Try again in ${wait >= 120 ? `${Math.ceil(wait / 60)} minutes` : `${wait} seconds`}.` });
+    }
+    recordFailure(key);
+    return next();
+  }
+
+  return { middleware, every, retryAfter, recordFailure, reset, prune, size: () => buckets.size, clientAddress: keyFor };
 }
 
 module.exports = { createRateLimiter, clientAddress, DEFAULT_WINDOW_MS, DEFAULT_MAX_FAILURES };

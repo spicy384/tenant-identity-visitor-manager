@@ -160,14 +160,22 @@ function readObjects(buf) {
   // Bounded runs, and not inside a longer number: a long run of digits stays a linear scan.
   const head = /(?<!\d)(\d{1,10})\s+(\d{1,5})\s+obj\b/g;
   const text = buf.toString("latin1");
+  // Each object is read once in a real file. One made to be read over and over (object after
+  // object that never closes, each running to the end of the file) is given up on.
+  let lexed = 0;
+  const lexBudget = buf.length * 2 + 65536;
   let m;
   while ((m = head.exec(text))) {
-    const lex = new Lexer(buf, m.index + m[0].length);
+    const from = m.index + m[0].length;
+    const lex = new Lexer(buf, from);
     let value;
     try {
       value = lex.object();
     } catch {
       continue;
+    } finally {
+      lexed += lex.pos - from;
+      if (lexed > lexBudget) throw fail(400, "That PDF can't be read.");
     }
     let stream = null;
     lex.skip();
@@ -247,9 +255,18 @@ function openPdf(buf) {
       if (num === null) break;
       pairs.push([num, lex.token()]);
     }
+    // Each object in the stream is read once in a real file: many numbers pointing at the same
+    // large object would otherwise be read, and kept, once each.
+    let lexed = 0;
+    const lexBudget = data.length * 2 + 65536;
     for (const [num, off] of pairs) {
       if (objects.has(num)) continue;
-      try { objects.set(num, { value: new Lexer(data, o.value.First + off).object(), stream: null }); } catch { /* skip */ }
+      const from = o.value.First + off;
+      if (!Number.isInteger(from) || from < 0 || from >= data.length) continue;
+      const inner = new Lexer(data, from);
+      try { objects.set(num, { value: inner.object(), stream: null }); } catch { /* skip */ }
+      lexed += inner.pos - from;
+      if (lexed > lexBudget) throw fail(400, "That PDF can't be read.");
     }
   }
   const get = (v) => {
@@ -275,6 +292,13 @@ function openPdf(buf) {
   }
   if (!root) throw fail(400, "That PDF has no pages that can be read.");
   return { get, streamOf, root, work: { left: MAX_WORK } };
+}
+
+/** A string without the spaces at its end (a loop: a pattern for it is slow on a long run of spaces that isn't the end). */
+function trimSpacesEnd(s) {
+  let end = s.length;
+  while (end > 0 && s.charCodeAt(end - 1) === 0x20) end -= 1;
+  return end === s.length ? s : s.slice(0, end);
 }
 
 /** Counts a step of reading against the file's allowance; past it the file is refused. */
@@ -368,15 +392,18 @@ function fontDecoder(pdf, fontRef, cache) {
     const desc = pdf.get((pdf.get(font.DescendantFonts) || [])[0]) || {};
     fallback = typeof desc.DW === "number" ? desc.DW : 1000;
     const w = pdf.get(desc.W) || [];
+    // Each width set counts against the file's allowance: a font given inline is worked out
+    // again every time it is chosen, and its ranges are the file's own word.
     for (let i = 0; i < w.length;) {
       const first = w[i];
       const next = pdf.get(w[i + 1]);
+      spend(pdf);
       if (Array.isArray(next)) {
-        next.forEach((v, k) => widths.set(first + k, Number(pdf.get(v)) || 0));
+        next.forEach((v, k) => { spend(pdf); widths.set(first + k, Number(pdf.get(v)) || 0); });
         i += 2;
       } else {
         const width = Number(pdf.get(w[i + 2])) || 0;
-        for (let c = first; c <= next && c - first < 65536; c += 1) widths.set(c, width);
+        for (let c = first; c <= next && c - first < 65536; c += 1) { spend(pdf); widths.set(c, width); }
         i += 3;
       }
     }
@@ -563,7 +590,7 @@ function pdfLines(pages, { tolerance = 2, columns = [] } = {}) {
         const em = Math.max(prev?.size || 0, r.size) || 10;
         if (prev && columns.some((c) => prev.x < c && r.x >= c)) l.items.push({ ...r });
         else if (prev && gap < em * 0.15) Object.assign(prev, { text: prev.text + r.text, end: Math.max(prev.end, r.end) });
-        else if (prev && gap < em * 0.9) Object.assign(prev, { text: `${prev.text.replace(/ +$/, "")} ${r.text.replace(/^ +/, "")}`, end: Math.max(prev.end, r.end) });
+        else if (prev && gap < em * 0.9) Object.assign(prev, { text: `${trimSpacesEnd(prev.text)} ${r.text.replace(/^ +/, "")}`, end: Math.max(prev.end, r.end) });
         else l.items.push({ ...r });
       }
       delete l.runs;

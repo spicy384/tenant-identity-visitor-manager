@@ -370,6 +370,15 @@ async function main() {
   r = await deskPerson.get("/api/auth/me");
   check("entra: an app role named FrontDesk gives the Front desk role", r.data.authenticated && r.data.user.role === "frontdesk" && r.data.user.provider === "entra");
   check("entra: ...which can read the directory", (await deskPerson.get("/api/companies")).status === 200);
+  // Taking the app role away in Entra takes the access away here at the next sign-in. (The role
+  // it had given used to stay for good.) Roles an administrator set here are left alone.
+  flow = await entraSignIn(client(), { oid: "oid-desk", preferred_username: "desk@contoso.com", name: "Desk Person" });
+  check("entra: with its app role gone, an account that had its role from one is refused", /signin_error=.*no%20longer%20has%20a%20role/.test(flow.back.headers.get("location")), flow.back.headers.get("location"));
+  const deskUser = (await admin.get("/api/users")).data.users.find((u) => u.username === "desk@contoso.com");
+  await admin.post(`/api/users/${deskUser.id}/role`, { role: "viewer" });
+  const kept = client();
+  await entraSignIn(kept, { oid: "oid-desk", preferred_username: "desk@contoso.com", name: "Desk Person" });
+  check("entra: a role an administrator set here stays when no app role comes", (await kept.get("/api/auth/me")).data.user?.role === "viewer");
 
   // --- site removal and sign-out ---------------------------------------------------------------------------------------------
   check("sites: a site with companies can't be removed", (await admin.del(`/api/sites/${riverside.id}`)).status === 409);
@@ -398,7 +407,38 @@ async function main() {
   check("failed: the attempt that locks the account says so", /wrong password; the account is locked for 15 minutes/.test(f[0]?.detail || ""), f[0]?.detail);
   r = await client().post("/api/auth/login", { username: "fran", password: pw.frontdesk });
   f = await failures();
-  check("failed: the right password while locked is recorded too", r.status === 429 && /right password, but the account is locked/.test(f[0]?.detail || ""));
+  check("failed: the right password while locked is recorded too", /right password, but the account is locked/.test(f[0]?.detail || ""));
+  // (It used to answer "too many attempts" to the right password alone, so guessing went on through the lock.)
+  check("failed: and it is answered like a wrong one, so a guess made during the lock isn't confirmed", r.status === 401 && r.data.error === "Incorrect username or password." && !r.data.mfaRequired);
+  {
+    // The right password doesn't wipe the count of wrong authenticator codes: someone who has the
+    // password can't guess codes for ever, four at a time. (It used to start the count again.)
+    const { totp } = require("../auth");
+    const mossPw = password();
+    await admin.post("/api/users", { username: "moss", password: mossPw, role: "viewer" });
+    const moss = await signIn("moss", mossPw);
+    const setup = await moss.post("/api/auth/mfa/setup", { currentPassword: mossPw });
+    const enabled = await moss.post("/api/auth/mfa/confirm", { code: totp(setup.data.secret) });
+    const near = [-30000, 0, 30000].map((d) => totp(setup.data.secret, { time: Date.now() + d }));
+    const wrong = ["000000", "111111", "222222", "333333"].find((c) => !near.includes(c));
+    let step = await client().post("/api/auth/login", { username: "moss", password: mossPw });
+    const asked = step.status === 200 && step.data.mfaRequired === true;
+    const answers = [];
+    for (let i = 0; i < 4; i += 1) answers.push((await client().post("/api/auth/login/mfa", { pendingToken: step.data.pendingToken, code: wrong })).status);
+    step = await client().post("/api/auth/login", { username: "moss", password: mossPw });
+    answers.push((await client().post("/api/auth/login/mfa", { pendingToken: step.data.pendingToken, code: wrong })).status);
+    const locked = await client().post("/api/auth/login", { username: "moss", password: mossPw });
+    f = await failures();
+    check("mfa: five wrong codes lock the account, the password typed again in between or not", enabled.status === 200 && asked && answers.join() === "401,401,401,401,401" && locked.status === 401
+      && f.some((e) => e.username === "moss" && /wrong authenticator code; the account is locked/.test(e.detail)), JSON.stringify([enabled.status, asked, answers, locked.status]));
+    const mossId = (await admin.get("/api/users")).data.users.find((u) => u.username === "moss").id;
+    const cleared = await admin.post(`/api/users/${mossId}/reset-mfa`, {});
+    const after = await client().post("/api/auth/login", { username: "moss", password: mossPw });
+    check("mfa: an administrator's reset clears it and the lock", cleared.status === 200 && after.status === 200 && after.data.mfaRequired === false && after.data.user.passkeys === 0);
+    const me = (await admin.get("/api/auth/me")).data.user;
+    const own = await admin.post(`/api/users/${me.id}/password`, { password: password() + password() });
+    check("users: an administrator's own password isn't set from the users list, which asks for no current one", own.status === 400 && /under Account/.test(own.data.error) && (await admin.get("/api/auth/me")).status === 200);
+  }
   {
     // Every change to the grid is logged, over as many entries as they take (it used to be the first twenty).
     // (Read-only cells, set to what they are already: nothing changes for anyone.)

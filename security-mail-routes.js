@@ -20,7 +20,7 @@ function fail(status, message) {
   return error;
 }
 
-function createSecurityMailRoutes({ access, reports, mailbox, admin, auditFrom, appInfo = () => null }) {
+function createSecurityMailRoutes({ access, reports, mailbox, admin, auditFrom, mailReader = null, appInfo = () => null }) {
   const router = express.Router();
   const staffName = (req) => req.user?.displayName || req.user?.username || null;
   const reader = (req, res, next) => (access.canReadAlarms(req.ctx) ? next() : res.status(403).json({ error: "This account doesn't read alarms and guard reports." }));
@@ -93,15 +93,22 @@ function createSecurityMailRoutes({ access, reports, mailbox, admin, auditFrom, 
    * An email dropped in by hand: an Outlook .msg, an .eml, or the guard report's PDF on its
    * own. Kept if it is an alarm notice or a daily activity report.
    */
-  router.post("/api/security/mail/upload", security, express.raw({ type: () => true, limit: MAX_FILE_BYTES }), (req, res) => {
+  router.post("/api/security/mail/upload", security, express.raw({ type: () => true, limit: MAX_FILE_BYTES }), async (req, res) => {
     const buf = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
     if (!buf.length) throw fail(400, "Choose a file: an email (.msg or .eml) or a guard report PDF.");
     const name = String(req.query.name || "file").slice(0, 200);
     const isPdf = buf.toString("latin1", 0, 1024).includes("%PDF-") && !buf.subarray(0, 8).equals(CFB_MAGIC);
-    const message = isPdf
-      ? { messageId: null, subject: name, from: "", receivedAt: null, html: "", text: "", attachments: [{ name, type: "application/pdf", data: buf }] }
-      : readMailFile(buf);
-    const result = reports.ingest(message, { source: "upload" });
+    const pdfMessage = isPdf ? { messageId: null, subject: name, from: "", receivedAt: null, html: "", text: "", attachments: [{ name, type: "application/pdf", data: buf }] } : null;
+    // Taken apart and sorted on a thread of its own when there is one (mail-reader.js), so a
+    // file that can't be read in reasonable time or memory is refused without holding up the server.
+    let message;
+    let found;
+    if (mailReader) {
+      ({ message, found } = pdfMessage ? { message: pdfMessage, found: await mailReader.classify(pdfMessage) } : await mailReader.readFile(buf));
+    } else {
+      message = pdfMessage || readMailFile(buf);
+    }
+    const result = reports.ingest(message, found ? { source: "upload", found } : { source: "upload" });
     if (!result.kind) throw fail(400, `${result.reason} Nothing was added.`);
     if (!result.duplicate) auditFrom(req, result.kind === "alarm" ? "security.alarm_add" : "security.report_add", String(result.id), `from a file (${name})`);
     res.json({ ok: true, ...result });
@@ -111,7 +118,7 @@ function createSecurityMailRoutes({ access, reports, mailbox, admin, auditFrom, 
   router.post("/api/security/mail/check", (req, res, next) => (access.isSecurity(req.ctx) || req.ctx.isAdmin ? next() : res.status(403).json({ error: "This account can't check Security's mailbox." })), async (req, res) => {
     if (!mailbox.settings().mailbox) throw fail(409, "No mailbox is set up: an administrator sets it under Settings > Security mail.");
     const entry = await mailbox.check({ by: staffName(req) || "staff" });
-    auditFrom(req, "security.mail_check", mailbox.settings().mailbox, `${entry.fetched} fetched: ${entry.alarms} alarms, ${entry.reports} reports, ${entry.duplicates} already here, ${entry.ignored} passed over${entry.failed ? `, ${entry.failed} couldn't be read` : ""}`);
+    auditFrom(req, "security.mail_check", mailbox.settings().mailbox, `${entry.fetched} fetched: ${entry.alarms} alarms, ${entry.reports} reports, ${entry.duplicates} already here, ${entry.ignored} passed over${entry.failed ? `, ${entry.failed} couldn't be read` : ""}${entry.refused ? `, ${entry.refused} not from an allowed sender` : ""}${entry.unverified ? `, ${entry.unverified} with a forged sender` : ""}`);
     res.json({ ok: true, ...entry, unread: access.isSecurity(req.ctx) ? reports.unread({ sites: req.ctx.sites }) : undefined });
   });
 
@@ -123,7 +130,7 @@ function createSecurityMailRoutes({ access, reports, mailbox, admin, auditFrom, 
 
   router.put("/api/settings/security-mail", admin, (req, res) => {
     const saved = mailbox.save(req.body || {});
-    auditFrom(req, "security.mail_settings", saved.mailbox || "(none)", `${saved.enabled ? "on" : "off"}; every ${saved.pollMinutes} min; kept ${saved.keepDays} days`);
+    auditFrom(req, "security.mail_settings", saved.mailbox || "(none)", `${saved.enabled ? "on" : "off"}; every ${saved.pollMinutes} min; kept ${saved.keepDays} days; allowed senders: alarm notices ${saved.alarmSendersOn ? saved.alarmSenders.join(", ") : "anyone"}; guard reports ${saved.guardSendersOn ? saved.guardSenders.join(", ") : "anyone"}${saved.alarmSendersOn || saved.guardSendersOn ? `; forged senders ${saved.verifySenders ? "turned away" : "not checked"}` : ""}`.slice(0, 1000));
     res.json({ ok: true, settings: saved });
   });
 

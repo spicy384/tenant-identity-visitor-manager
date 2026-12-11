@@ -55,6 +55,10 @@ function clearanceSection(kind, record, done) {
       const request = record.clearanceStatus === "requested" ? (await api("/api/clearance/requests")).requests.find((q) => q.kind === kind && q.holderId === record.id) : null;
       if (await validateClearance(kind, record, request)) done();
     } }));
+    // Security can correct the name of someone it has validated, and the validation stays.
+    if (record.clearanceValidatedAt) {
+      buttons.push(h("button", { type: "button", class: "secondary small", text: "Correct name", title: "Change their name and keep the validation", onclick: async () => { if (await correctClearedName(kind, record)) done(); } }));
+    }
     // Only a clearance Security has validated can be ended by a debrief.
     if (record.clearanceLevel && record.clearanceValidatedAt) {
       buttons.push(h("button", { type: "button", class: "secondary small", text: "Debrief", onclick: async () => { if (await debriefClearance(kind, record)) done(); } }));
@@ -65,6 +69,26 @@ function clearanceSection(kind, record, done) {
     dl.children.length ? dl : null,
     record.clearanceStatus === "requested" ? h("p", { class: "muted small-text", text: "Waiting for the Security role to validate it." }) : null,
     buttons.length ? h("div", { class: "btn-row" }, buttons) : null);
+}
+
+/**
+ * The Security role corrects the name of someone whose clearance it has validated. The
+ * validation stays: renamed by anyone else, it would be taken off. Returns true when changed.
+ */
+async function correctClearedName(kind, record) {
+  const name = kind === "visitor" ? visitorName(record) : personName(record);
+  const done = await formDialog({
+    title: `Correct ${name}'s name`,
+    intro: h("p", { class: "muted", text: "Their clearance stays validated: you are confirming it is the same person under the new name. When anyone else renames them, the validation is taken off and they come to your queue." }),
+    fields: [
+      { name: "firstName", label: "First name", half: true, value: record.firstName || "", required: true },
+      { name: "lastName", label: "Last name", half: true, value: record.lastName || "", required: true }
+    ],
+    submitLabel: "Save name",
+    onSubmit: (v) => api("/api/clearance/rename", { method: "POST", body: { kind, id: record.id, firstName: v.firstName, lastName: v.lastName } })
+  });
+  if (done?.changed) toast(`Now ${done.firstName} ${done.lastName}. The clearance is still validated.`);
+  return Boolean(done?.changed);
 }
 
 /** A masked box for the last four of the SSN: not a password field, so nothing offers to save it. */

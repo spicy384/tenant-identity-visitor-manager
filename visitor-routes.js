@@ -74,7 +74,8 @@ function createVisitorRoutes({ access, visitors, directory, kiosks, clock, admin
   function writePlan(ctx, body, recordId = null) {
     const list = access.fieldsFor(ctx, "visitor", { recordId });
     const custom = access.checkWrite(ctx, "visitor", body || {}, list);
-    return { custom, editable: list.filter((f) => f.access === "edit"), sites: ctx.sites };
+    // Renamed by the Security role, a validated clearance stays validated: they are who validates it.
+    return { custom, editable: list.filter((f) => f.access === "edit"), sites: ctx.sites, keepValidation: access.isSecurity(ctx) };
   }
 
   // --- visitors ------------------------------------------------------------------------
@@ -120,7 +121,9 @@ function createVisitorRoutes({ access, visitors, directory, kiosks, clock, admin
     const keys = [...Object.keys(body).filter((k) => k !== "custom"), ...Object.keys(body.custom || {}).map((k) => `custom.${k}`)];
     // The fields touched and, when it changed who the visitor is, who they were and now are.
     auditFrom(req, "visitor.update", fullName(record), [keys.join(", "), identityChanges(before, record, VISITOR_IDENTITY)].filter(Boolean).join("; ") || null);
-    res.json({ ok: true, visitor: visitorOut(req.ctx, record, access.fieldsFor(req.ctx, "visitor", { recordId: id })) });
+    // Renamed, a validated clearance is no longer validated: Security checks it under the new name.
+    const validationCleared = clearance?.noteRename(req, auditFrom, "visitor", record) || undefined;
+    res.json({ ok: true, visitor: visitorOut(req.ctx, validationCleared ? visitors.get(id, { sites: req.ctx.sites }) : record, access.fieldsFor(req.ctx, "visitor", { recordId: id })), validationCleared });
   });
 
   router.post("/api/visitors/:id/links", editVisitors, (req, res) => {
@@ -328,7 +331,13 @@ function createVisitorRoutes({ access, visitors, directory, kiosks, clock, admin
    * searched for by name, and each shows only what the role's field access lets it see, and
    * the sites they're assigned to, for the desk's warning when the visit is at another.
    */
-  const contactOut = (req, record, list) => ({ ...access.project(req.ctx, "person", record, list), assignedSiteIds: visitors.sitesOfContact(record) });
+  // Someone at a site the caller isn't limited to is given as a contact only: who they are and how
+  // to reach them, without their notes, clearance or the site's own extra fields.
+  const contactOnly = (f) => f.builtIn && !f.sensitive && !["notes", "clearanceStatus"].includes(f.key);
+  const contactOut = (req, record, list) => {
+    const theirs = !req.ctx.sites || Boolean(directory.getPerson(record.id, { sites: req.ctx.sites }));
+    return { ...access.project(req.ctx, "person", record, theirs ? list : list.filter(contactOnly)), assignedSiteIds: visitors.sitesOfContact(record) };
+  };
   // Those who check visitors in, and those who correct a visit's entry (Security, which otherwise only reads visitors).
   const findContacts = (req, res, next) => (access.canCorrectVisits(req.ctx) && access.canReadDirectory(req.ctx) ? next() : res.status(403).json({ error: "This account can't choose a point of contact." }));
 

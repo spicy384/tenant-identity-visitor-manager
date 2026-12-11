@@ -30,7 +30,7 @@ function fail(status, message) {
 /** Addresses from a list or text (commas, semicolons, spaces or lines between them): lower case, each once. Throws on one that isn't an address. */
 function addressList(value, label = "The addresses") {
   const parts = (Array.isArray(value) ? value : String(value ?? "").split(/[\s,;]+/)).map((s) => String(s || "").trim().toLowerCase()).filter(Boolean);
-  for (const p of parts) if (!EMAIL.test(p) || p.length > 254) throw fail(400, `${label}: "${p.slice(0, 80)}" isn't an email address.`);
+  for (const p of parts) if (p.length > 254 || !EMAIL.test(p)) throw fail(400, `${label}: "${p.slice(0, 80)}" isn't an email address.`);
   const out = [...new Set(parts)];
   if (out.length > MAX_RECIPIENTS) throw fail(400, `${label}: at most ${MAX_RECIPIENTS} addresses.`);
   return out;
@@ -58,7 +58,7 @@ function createMailer({ store, token, graphBase, fetchImpl = globalThis.fetch, n
     const next = {};
     if (patch.from !== undefined) {
       const from = String(patch.from || "").trim().toLowerCase();
-      if (from && !EMAIL.test(from)) throw fail(400, "The mailbox to send from is an email address, such as notices@example.com.");
+      if (from && (from.length > 254 || !EMAIL.test(from))) throw fail(400, "The mailbox to send from is an email address, such as notices@example.com.");
       if (from !== read().from) next.lastError = null;
       next.from = from;
     }

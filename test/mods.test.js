@@ -85,6 +85,13 @@ function pdfTests() {
   let refused = null;
   try { readLogo({ type: "image/png", data: Buffer.concat([png(2).subarray(0, 40), Buffer.alloc(8)]) }); } catch (error) { refused = error; }
   check("logo: one that can't be read is refused, saying so", refused?.status === 400 && /can't be read/.test(refused.message));
+  // A bit depth PNG doesn't have (0 here): working through its pixels used never to end.
+  const depthless = png(6);
+  depthless[24] = 0;
+  let noDepth = null;
+  try { readLogo({ type: "image/png", data: depthless }); } catch (error) { noDepth = error; }
+  check("logo: a PNG with a bit depth the format doesn't have is refused", noDepth?.status === 400 && /can't be read/.test(noDepth.message));
+  check("pdf: one very long unbroken word is wrapped without delay", (() => { const t = Date.now(); const out = wrap("W".repeat(4000), "Times-Roman", 11, 468); return Date.now() - t < 1500 && out.length > 50 && out.every((l) => widthOf(l, "Times-Roman", 11) <= 468) && out.join("") === "W".repeat(4000); })());
   const withLogo = buildModPdf({ document, logo: { type: "image/png", data: png(6) }, number: "2", tenant: "Acme", language }).toString("latin1");
   check("pdf: with the logo at the top", withLogo.includes("/Logo Do") && withLogo.includes("/SMask") && DEFAULT_DOCUMENT.landlord === "" && buildModPdf({ number: "1", tenant: "Acme", language }).toString("latin1").includes("(Landlord)"));
 }

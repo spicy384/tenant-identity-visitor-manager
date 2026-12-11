@@ -227,7 +227,7 @@ function createBadgeRoutes({ access, badges, allotments, clearance, templates, e
   });
 
   router.delete("/api/badges/:id", manageBadges, (req, res) => {
-    const badge = badges.remove(positiveInt(req.params.id));
+    const badge = badges.remove(positiveInt(req.params.id), { sites: req.ctx.sites });
     fields.forgetRecord("badge", badge.id);
     auditFrom(req, "badge.remove", badge.label);
     res.json({ ok: true });
@@ -558,6 +558,10 @@ function createBadgeRoutes({ access, badges, allotments, clearance, templates, e
     if (!validAtSite(badge, visit.siteId)) throw fail(400, `Badge ${badge.label} isn't valid at ${visit.siteName}.`);
     const name = `${visit.visitor.firstName} ${visit.visitor.lastName}`;
     if (badge.holder && badge.holder.kind === "visitor" && badge.holder.id === visit.visitor.id) {
+      // A badge they kept from an earlier visit is checked as a new one would be: their clearance
+      // may have lapsed since (visitors are re-validated), and then it no longer covers the badge.
+      const lapsed = badges.clearanceRefusal(badge, badges.holder("visitor", visit.visitor.id), { levelNames: seesLevels(req) });
+      if (lapsed) throw fail(409, `${lapsed} Take the badge back and give another.`);
       visitors.setStage(visit.id, "done");
       auditFrom(req, "visit.badge_confirmed", name, `badge ${badge.label}, held already`);
       return res.json({ ok: true, badge: badgeOut(req, badge), already: true });

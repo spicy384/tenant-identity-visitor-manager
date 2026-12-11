@@ -79,8 +79,14 @@ function wrap(text, font, size, width) {
       if (widthOf(tried, font, size) <= width) { line = tried; continue; }
       if (line) lines.push(line);
       while (widthOf(word, font, size) > width) {
-        let cut = word.length - 1;
-        while (cut > 1 && widthOf(word.slice(0, cut), font, size) > width) cut -= 1;
+        // The most of the word that fits, found by halving: a very long one is measured a few times, not once a letter.
+        let cut = 1;
+        let most = word.length - 1;
+        while (cut < most) {
+          const mid = (cut + most + 1) >> 1;
+          if (widthOf(word.slice(0, mid), font, size) <= width) cut = mid;
+          else most = mid - 1;
+        }
         lines.push(word.slice(0, cut));
         word = word.slice(cut);
       }
@@ -122,6 +128,7 @@ function readPng(data, what = "logo") {
     const length = data.readUInt32BE(p);
     const type = data.toString("latin1", p + 4, p + 8);
     const body = data.subarray(p + 8, p + 8 + length);
+    if (type === "IHDR" && body.length < 13) break;
     if (type === "IHDR") Object.assign(out, { width: body.readUInt32BE(0), height: body.readUInt32BE(4), bits: body[8], color: body[9], interlace: body[12] });
     else if (type === "PLTE") out.palette = body;
     else if (type === "tRNS") out.trns = body;
@@ -129,7 +136,10 @@ function readPng(data, what = "logo") {
     else if (type === "IEND") break;
     p += 12 + length;
   }
-  if (!out.width || !out.height || !out.idat.length || ![0, 2, 3, 4, 6].includes(out.color)) throw fail(400, `The ${what}'s PNG can't be read: save it again, or use a JPEG.`);
+  // The bit depths PNG allows for each colour type: any other (0 among them) isn't a picture, and
+  // working through its pixels would never end.
+  const depths = { 0: [1, 2, 4, 8, 16], 2: [8, 16], 3: [1, 2, 4, 8], 4: [8, 16], 6: [8, 16] }[out.color];
+  if (!out.width || !out.height || !out.idat.length || !depths || !depths.includes(out.bits)) throw fail(400, `The ${what}'s PNG can't be read: save it again, or use a JPEG.`);
   if (out.interlace) throw fail(400, `The ${what} is an interlaced PNG: save it without interlacing, or as a JPEG.`);
   if (out.width * out.height > MAX_LOGO_PIXELS) throw fail(400, `The ${what} is too large: at most 4,000 pixels each way.`);
   return out;

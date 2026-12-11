@@ -304,8 +304,8 @@ function createClearance({ db, now = Date.now, digitsHours = DEFAULT_DIGITS_HOUR
     if (typeof last4 === "string" && given) given.fill(0);
     const cleanNote = String(note ?? "").trim().slice(0, 500) || null;
     // The digits go in their own box, never in a note that is kept: not the ones given, not a
-    // whole SSN, and not digits beside the word SSN or social.
-    const ssnInNote = cleanNote && (/(?<!\d)\d{3}[- ]?\d{2}[- ]?\d{4}(?!\d)/.test(cleanNote) || /\b(ssn|social)\b\D{0,20}\d{4}/i.test(cleanNote));
+    // whole SSN, and not four digits beside the words people call them by (SSN, social, last four, digits).
+    const ssnInNote = cleanNote && (/(?<!\d)\d{3}[- ]?\d{2}[- ]?\d{4}(?!\d)/.test(cleanNote) || /(\bssn\b|\bss ?#|\bsocial\b|\blast[ -]?(four|4)\b|\bdigits?\b)\D{0,20}\d{4}(?!\d)/i.test(cleanNote));
     if (cleanNote && (ssnInNote || (digits && Buffer.from(cleanNote.replace(/\D/g, ""), "latin1").indexOf(digits) !== -1))) {
       if (digits) digits.fill(0);
       throw fail(400, "Leave the SSN digits out of the note: the note is kept, the digits are not.");
@@ -458,6 +458,34 @@ function createClearance({ db, now = Date.now, digitsHours = DEFAULT_DIGITS_HOUR
     return { holder: holderRow(r.holder_kind, r.holder_id) };
   }
 
+  /**
+   * Someone with a validated clearance was renamed, and the validation taken off their record
+   * (visitors.js, directory.js): they go in the Security role's queue to be validated under
+   * the new name. A request already waiting for them stays as it is, digits and all.
+   * Returns { requested } (false when one was waiting).
+   */
+  function renamed({ kind, id, from, to, by = null }) {
+    if (hasOpen(kind, id)) return { requested: false };
+    const words = (s) => String(s ?? "").replace(/\d/g, "").replace(/\s+/g, " ").trim().slice(0, 120);
+    requestValidation({ kind, id, note: `Renamed from ${words(from)} to ${words(to)}: the validation was cleared. Validate it again under the new name.`, by });
+    return { requested: true };
+  }
+
+  /**
+   * After a person or visitor is saved: when the save renamed them and cleared their validation
+   * (`record.validationCleared`), puts them in Security's queue and notes it. True when it did.
+   */
+  function noteRename(req, auditFrom, kind, record) {
+    // Renamed by the Security role: the validation stays, and the log says so.
+    const kept = record?.validationKept;
+    if (kept) auditFrom(req, "clearance.validation_kept", kept.to, `${kind}; renamed from ${kept.from} by the Security role; still validated`);
+    const c = record?.validationCleared;
+    if (!c) return false;
+    const { requested } = renamed({ kind, id: record.id, from: c.from, to: c.to, by: req.user?.displayName || req.user?.username || null });
+    auditFrom(req, "clearance.validation_cleared", c.to, `${kind}; renamed from ${c.from}${requested ? "; put in Security's queue to validate again" : "; a request to validate was already waiting"}`);
+    return true;
+  }
+
   /** Someone is being deleted: their waiting requests go, digits and all. */
   function forgetHolder(kind, id, by = null) {
     closeOpen(kind, id, "canceled", by);
@@ -559,6 +587,8 @@ function createClearance({ db, now = Date.now, digitsHours = DEFAULT_DIGITS_HOUR
     debrief,
     cancelRequest,
     forgetHolder,
+    renamed,
+    noteRename,
     sweepDigits,
     overview,
     stop

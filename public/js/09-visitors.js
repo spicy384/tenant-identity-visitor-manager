@@ -150,7 +150,9 @@ async function editVisitor(visitor, fields) {
     onSubmit: async (v) => {
       const body = form.collect(v);
       if (!Object.keys(body).length) return visitor;
-      return (await api(`/api/visitors/${visitor.id}`, { method: "PUT", body })).visitor;
+      const saved = await api(`/api/visitors/${visitor.id}`, { method: "PUT", body });
+      if (saved.validationCleared) toast("The name changed, so their clearance is no longer validated. Security has been asked to validate it again.", "warn");
+      return saved.visitor;
     }
   });
   if (saved) toast("Saved.");

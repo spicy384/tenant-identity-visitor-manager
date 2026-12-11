@@ -177,6 +177,16 @@ async function main() {
   check("revoke: a new key stops the old one at once", (await reader.get("/api/v1/whoami")).status === 401 && (await apiAs(r.data.key).get("/api/v1/whoami")).status === 200);
   check("revoke: an API client's role can't be removed from Roles", (await admin.del(`/api/roles/${harborClient.roleId}`)).status === 400);
   check("revoke: removing the client removes its key and its column", (await admin.del(`/api/api-clients/${harborClient.id}`)).status === 200 && (await apiAs(r.data.key).get("/api/v1/whoami")).status === 401 && !(await admin.get("/api/field-access")).data.roles.some((x) => x.id === harborClient.roleId));
+  {
+    // A key limited to one site isn't widened to every site when that site is removed. (It used to be.)
+    const annex = (await admin.post("/api/sites", { name: "Key Annex" })).data.site;
+    const annexKey = (await admin.post("/api/api-clients", { name: "Annex Only", sites: [annex.id], canWrite: false })).data;
+    const annexClient = (await admin.get("/api/api-clients")).data.clients.find((c) => c.name === "Annex Only");
+    const refusedRemoval = await admin.del(`/api/sites/${annex.id}`);
+    check("sites: one an API key is limited to alone can't be removed until the key is", refusedRemoval.status === 409 && /Annex Only/.test(refusedRemoval.data.error)
+      && (await apiAs(annexKey.key).get("/api/v1/whoami")).status === 200 && JSON.stringify((await admin.get("/api/api-clients")).data.clients.find((c) => c.name === "Annex Only").sites) === JSON.stringify([annex.id]), JSON.stringify(refusedRemoval.data));
+    check("sites: ...and can once it is", (await admin.del(`/api/api-clients/${annexClient.id}`)).status === 200 && (await admin.del(`/api/sites/${annex.id}`)).status === 200);
+  }
 }
 
 main()

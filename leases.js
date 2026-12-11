@@ -386,10 +386,10 @@ function createLeases({ db, facilities, directory, files, now = Date.now }) {
       ORDER BY CASE d.kind WHEN 'agreement' THEN 0 WHEN 'amendment' THEN 1 ELSE 2 END, d.created_at, d.id`).all(leaseId);
   }
 
-  /** Whether a caller limited to `scope` sites sees a lease: one of its offices is at their sites (or it has none). */
+  /** Whether a caller limited to `scope` sites sees a lease: one of its offices is at their sites; with no offices, its company is. */
   function visible(lease, scope) {
     if (!scope) return true;
-    if (!lease.sites.length) return true;
+    if (!lease.sites.length) return Boolean(directory.getCompany(lease.companyId, { sites: scope }));
     return lease.sites.some((s) => scope.has(s.id));
   }
 
@@ -528,10 +528,12 @@ function createLeases({ db, facilities, directory, files, now = Date.now }) {
 
   // --- writing ------------------------------------------------------------------------------------
 
-  function clean(input, existing = null) {
+  function clean(input, existing = null, scope = null) {
     const out = {};
     if (input.companyId !== undefined || !existing) {
-      const company = directory.getCompany(Number(input.companyId));
+      // A company at the caller's own sites, or the one the lease has already.
+      const same = existing && Number(input.companyId) === existing.companyId;
+      const company = directory.getCompany(Number(input.companyId), same ? {} : { sites: scope });
       if (!company) throw fail(400, "Choose the company.");
       out.company = company;
     }
@@ -616,7 +618,7 @@ function createLeases({ db, facilities, directory, files, now = Date.now }) {
   /** Names the office in an error from assigning it. */
   function assignNamed(officeId, input, opts) {
     try {
-      return facilities.assign(officeId, input, opts);
+      return facilities.assign(officeId, input, { ...opts, companyChecked: true });
     } catch (error) {
       const office = facilities.getOffice(officeId, { scope: opts.scope });
       if (office) error.message = `Office ${office.name} (${office.floorName}): ${error.message}`;
@@ -630,7 +632,7 @@ function createLeases({ db, facilities, directory, files, now = Date.now }) {
    * All or nothing.
    */
   function create(input = {}, { scope = null, by = null } = {}) {
-    const v = clean(input);
+    const v = clean(input, null, scope);
     const officeIds = officeIdsInput(input.officeIds) || [];
     const officeRents = officeRentsInput(input.officeRents);
     const officeShares = officeSharesInput(input.officeShares);
@@ -659,7 +661,7 @@ function createLeases({ db, facilities, directory, files, now = Date.now }) {
   function update(id, input = {}, { scope = null, by = null } = {}) {
     const existing = get(id, { scope });
     if (!existing) throw fail(404, "No such lease, or not at your sites.");
-    const v = clean(input, existing);
+    const v = clean(input, existing, scope);
     const officeIds = officeIdsInput(input.officeIds);
     const officeRents = officeRentsInput(input.officeRents);
     const officeShares = officeSharesInput(input.officeShares);

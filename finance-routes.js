@@ -58,8 +58,11 @@ function createFinanceRoutes({ access, leases, billing, allotments, quickbooks, 
   }
 
   function companyParam(req, value) {
-    const id = positiveInt(value);
-    if (!id) return null;
+    // Nothing given is no company; anything given must be a plain id (the check below and the
+    // code that uses the value must read the same number, whatever was sent).
+    if (value === undefined || value === null || value === "") return null;
+    const id = typeof value === "number" || (typeof value === "string" && /^\d{1,15}$/.test(value)) ? Number(value) : null;
+    if (!Number.isInteger(id) || id < 1) throw fail(400, "Choose the company.");
     if (!directory.getCompany(id, { sites: req.ctx.sites })) throw fail(404, "No such company, or not at your sites.");
     return id;
   }
@@ -254,17 +257,18 @@ function createFinanceRoutes({ access, leases, billing, allotments, quickbooks, 
   }
 
   router.post("/api/charges", editCharges, (req, res) => {
-    companyParam(req, req.body?.companyId);
-    const charge = billing.createCharge(req.body || {}, { by: staffName(req) });
+    const companyId = companyParam(req, req.body?.companyId);
+    const charge = billing.createCharge({ ...(req.body || {}), companyId }, { by: staffName(req) });
     auditFrom(req, "charge.add", charge.companyName, `${charge.date}: ${charge.description}, ${charge.quantity} × $${charge.rate} = $${charge.amount}`);
     res.json({ ok: true, charge, allotment: badgesAfter(req, charge) });
   });
 
   router.put("/api/charges/:id", editCharges, (req, res) => {
     visibleCharge(req, idOf(req));
-    if (req.body?.companyId !== undefined) companyParam(req, req.body.companyId);
+    const body = { ...(req.body || {}) };
+    if (body.companyId !== undefined) body.companyId = companyParam(req, body.companyId);
     const was = billing.getCharge(idOf(req));
-    const charge = billing.updateCharge(idOf(req), req.body || {});
+    const charge = billing.updateCharge(idOf(req), body);
     auditFrom(req, "charge.update", charge.companyName, `${charge.date}: ${charge.description}, ${charge.quantity} × $${charge.rate} = $${charge.amount}`);
     res.json({ ok: true, charge, allotment: badgesAfter(req, charge, was) });
   });

@@ -28,6 +28,9 @@ const MAX_HELD = 4;
 // Files being read at once: each is buffered whole, so few at a time.
 const MAX_READING = 2;
 const MAX_ROWS = 20000;
+// A CSV file past these isn't a list to import: 20,000 rows of text are a few megabytes.
+const MAX_CSV_BYTES = 20 * 1024 * 1024;
+const MAX_CSV_COLUMNS = 500;
 const SAMPLE_ROWS = 10;
 
 function fail(status, message) {
@@ -64,13 +67,17 @@ function csvDelimiter(text) {
  * row starts on (a quoted cell may run over several), for naming a row with a problem.
  */
 function csvTable(buffer) {
+  if (buffer.length > MAX_CSV_BYTES) throw fail(413, "The CSV file is larger than 20 MB; import it in parts.");
   let text = buffer.toString("utf8");
   if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
   const [header, ...rows] = parseCsv(text, { delimiter: csvDelimiter(text) });
   if (!header || !header.length) throw fail(400, "The CSV file is empty.");
+  // Before a row is turned into a record of every column: a wide header over many rows is small on disk and vast in memory.
+  if (header.length > MAX_CSV_COLUMNS) throw fail(400, `The CSV file has ${header.length.toLocaleString("en-US")} columns; import at most ${MAX_CSV_COLUMNS}.`);
   const names = header.map((h, i) => String(h).trim() || `Column ${i + 1}`);
   const columns = names.map((name) => ({ name, type: "text" }));
   const kept = rows.filter((r) => r.some((c) => String(c).trim() !== ""));
+  if (kept.length > MAX_ROWS) throw fail(400, `The file has ${kept.length.toLocaleString("en-US")} rows; import at most ${MAX_ROWS.toLocaleString("en-US")} at a time.`);
   const data = kept.map((r) => Object.fromEntries(names.map((n, i) => [n, r[i] ?? ""])));
   return { name: "CSV", columns, rowCount: data.length, rows: () => data, lines: kept.map((r) => r.line) };
 }

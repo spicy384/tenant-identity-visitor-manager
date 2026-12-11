@@ -14,13 +14,16 @@ const express = require("express");
 const { COUNTRIES, countryCode } = require("./countries");
 const { VISITOR_TYPES } = require("./visitors");
 const { createRateLimiter } = require("./rate-limit");
-const { isFullName } = require("./names");
+const { isFullName, normalizeName } = require("./names");
 const { today } = require("./clearance");
 
 const COOKIE = "ivm_kiosk";
 const COOKIE_MAX_AGE_S = 400 * 24 * 60 * 60; // the longest browsers keep a cookie
 const REF_TTL_MS = 10 * 60 * 1000;
 const LOOKUPS_PER_MINUTE = 30;
+const VISITS_PER_MINUTE = 20;
+const GUESSES_PER_NAME = 3;
+const GUESS_WINDOW_MS = 10 * 60 * 1000;
 
 function fail(status, message) {
   const error = new Error(message);
@@ -162,41 +165,90 @@ function createKioskRoutes({ db, kiosks, visitors, events = null, sites, clock, 
     lookupLimiter.recordFailure(key);
   }
 
+  // Check-ins and check-outs, a kiosk at a time: far more than a queue of people can make, and
+  // few enough that a script on the device can't fill the visit log and the desk's list.
+  const visitLimiter = createRateLimiter({ windowMs: 60 * 1000, maxFailures: VISITS_PER_MINUTE, keyFor: (req) => `kiosk:${req.kiosk.id}` });
+  function countVisit(req) {
+    const key = `kiosk:${req.kiosk.id}`;
+    if (visitLimiter.retryAfter(key) > 0) throw fail(429, "Please wait a moment and try again.");
+    visitLimiter.recordFailure(key);
+  }
+
+  /**
+   * The one visitor on record who is plainly the person registering: the same name (capitals,
+   * accents and punctuation aside) and the same company of their own, email or phone.
+   */
+  function sameVisitor(v, contact, isEmail) {
+    const typed = normalizeName(`${v.firstName} ${v.lastName}`);
+    const org = normalizeName(v.organization);
+    const digits = (s) => String(s || "").replace(/\D/g, "");
+    const same = visitors.findByName(`${v.firstName} ${v.lastName}`)
+      .map((id) => raw.prepare("SELECT id, first_name, last_name, organization, email, phone, citizenship FROM visitors WHERE id = ?").get(id))
+      .filter((r) => r && normalizeName(`${r.first_name} ${r.last_name}`) === typed)
+      .filter((r) => (org && normalizeName(r.organization) === org)
+        || (contact && isEmail && String(r.email || "").toLowerCase() === contact.toLowerCase())
+        || (contact && !isEmail && digits(contact).length >= 7 && digits(r.phone) === digits(contact)));
+    return same.length === 1 ? same[0] : null;
+  }
+
   function needFullName(name) {
     if (!isFullName(name)) throw fail(400, "Please enter your first and last name.");
   }
 
+  // Who someone visits is asked, never shown: a name alone gets nothing back. And a name tried
+  // against one company after another is given up on for a while, however right the next guess.
+  // Counted by the visitor the name finds, so spelling it another way doesn't start a new count;
+  // and only when there was something to guess (they are known here, at another company).
+  const guessLimiter = createRateLimiter({ windowMs: GUESS_WINDOW_MS, maxFailures: GUESSES_PER_NAME });
+  const guessKey = (req, id) => `kiosk:${req.kiosk.id}:visitor:${id}`;
+  const guessedOut = (req, ids) => ids.some((id) => guessLimiter.retryAfter(guessKey(req, id)) > 0);
+  const countGuess = (req, ids) => { for (const id of ids) guessLimiter.recordFailure(guessKey(req, id)); };
+
   /**
-   * Check-in lookup: visitors with this name, each with the companies at this site they
-   * are linked to (and their usual host there). First names only, and which of their company
-   * and citizenship check-in still needs (not what they are).
+   * Check-in lookup, once they have said who they are visiting: the visitor with this name who
+   * is known to that company (visited it before, or is expected there today), with their usual
+   * host there and which of their own company and citizenship check-in still needs (not what
+   * they are). Nobody, for a name the company doesn't know: they carry on as someone new, and
+   * what the kiosk shows doesn't say whether the name is on record.
    */
   router.post("/lookup", (req, res) => {
     const name = String(req.body?.name || "").slice(0, 120);
     needFullName(name);
+    const company = companyAtSite(req.body?.companyId, req.site.id);
+    if (!company) throw fail(400, "Please choose who you are visiting.");
     countLookup(req);
     const ids = visitors.findByName(name).slice(0, 5);
-    const matches = ids.map((id) => {
-      const v = raw.prepare("SELECT id, first_name, organization, citizenship FROM visitors WHERE id = ?").get(id);
-      const links = raw.prepare(`SELECT l.company_id, c.name AS company_name, p.id AS host_id, p.first_name, p.last_name, p.preferred_name, p.active AS host_active
-        FROM visitor_links l JOIN companies c ON c.id = l.company_id JOIN company_sites cs ON cs.company_id = c.id AND cs.site_id = ?
-        LEFT JOIN people p ON p.id = l.host_id WHERE l.visitor_id = ? AND c.active = 1 ORDER BY c.name`).all(req.site.id, id);
-      // Expected here today: that event's company and host come first.
-      const expected = events ? events.expectedToday(id, req.site.id).map((e) => ({ companyId: e.companyId, companyName: e.companyName, hostId: e.hostId, hostName: e.hostName, expected: true })) : [];
-      const seen = new Set(expected.map((e) => e.companyId));
-      return {
+    if (guessedOut(req, ids)) return res.json({ matches: [] });
+    const known = [];
+    for (const id of ids) {
+      const expected = events ? events.expectedToday(id, req.site.id).find((e) => e.companyId === company.id) || null : null;
+      const link = raw.prepare(`SELECT p.id AS host_id, p.first_name, p.last_name, p.preferred_name, p.active AS host_active
+        FROM visitor_links l LEFT JOIN people p ON p.id = l.host_id WHERE l.visitor_id = ? AND l.company_id = ?`).get(id, company.id);
+      if (expected || link) known.push({ id, expected, link });
+    }
+    // Two of that name known to the company: offering either would describe the other. They go
+    // on as someone new, and their own company tells them apart at check-in.
+    if (known.length !== 1) {
+      if (!known.length) {
+        countGuess(req, ids.filter((id) => raw.prepare("SELECT 1 FROM visitor_links l JOIN company_sites cs ON cs.company_id = l.company_id AND cs.site_id = ? WHERE l.visitor_id = ?").get(req.site.id, id)
+          || (events && events.expectedToday(id, req.site.id).length)));
+      }
+      return res.json({ matches: [] });
+    }
+    const [{ id, expected, link }] = known;
+    const v = raw.prepare("SELECT first_name, organization, citizenship FROM visitors WHERE id = ?").get(id);
+    const usual = link?.host_id && link.host_active ? { hostId: link.host_id, hostName: visitors.hostDisplayName(link) } : { hostId: null, hostName: null };
+    res.json({
+      matches: [{
         ref: makeRef(req.kiosk.id, "visitor", id),
         firstName: v.first_name,
         needs: { organization: !v.organization, citizenship: !v.citizenship },
-        companies: [...expected.filter((e, i) => expected.findIndex((x) => x.companyId === e.companyId) === i), ...links.filter((l) => !seen.has(l.company_id)).map((l) => ({
-          companyId: l.company_id,
-          companyName: l.company_name,
-          hostId: l.host_id && l.host_active ? l.host_id : null,
-          hostName: l.host_id && l.host_active ? visitors.hostDisplayName(l) : null
-        }))]
-      };
+        companyId: company.id,
+        companyName: company.name,
+        // Expected today: that event's host comes before their usual one.
+        ...(expected ? { hostId: expected.hostId ?? null, hostName: expected.hostName ?? null, expected: true } : usual)
+      }]
     });
-    res.json({ matches });
   });
 
   /**
@@ -207,6 +259,7 @@ function createKioskRoutes({ db, kiosks, visitors, events = null, sites, clock, 
    * optional `hostId`, and `purpose`.
    */
   router.post("/checkin", (req, res) => {
+    countVisit(req);
     const body = req.body || {};
     const company = companyAtSite(body.companyId, req.site.id);
     if (!company) throw fail(400, "Please choose who you are visiting.");
@@ -246,18 +299,29 @@ function createKioskRoutes({ db, kiosks, visitors, events = null, sites, clock, 
       // A kiosk page from before the spelling changed sends the British one, until it reloads.
       if (v.organization === undefined && v.organisation !== undefined) v.organization = v.organisation;
       if (!String(v.organization || "").trim()) throw fail(400, "Please enter your company.");
-      const visitor = visitors.create({
+      const citizenship = citizenshipOf(v.citizenship);
+      // On record already under this name, with the same company of their own or the same email
+      // or phone: the same person, seeing a company here they haven't before. They keep their
+      // record (what it has isn't changed), and the kiosk says nothing different.
+      const same = sameVisitor(v, contact, isEmail);
+      if (same) {
+        visitorId = same.id;
+        if (!same.citizenship) visitors.update(visitorId, { citizenship }, {});
+      }
+      const visitor = same ? null : visitors.create({
         firstName: v.firstName,
         lastName: v.lastName,
         organization: v.organization,
-        citizenship: citizenshipOf(v.citizenship),
+        citizenship,
         visitorType: VISITOR_TYPES.includes(v.visitorType) ? v.visitorType : "Guest",
         email: isEmail ? contact : undefined,
         phone: !isEmail && contact ? contact : undefined
       }, { source: "kiosk", verified: false });
-      visitorId = visitor.id;
-      created = true;
-      audit(req, "visitor.add", `${visitor.firstName} ${visitor.lastName}`, `registered at the kiosk (${req.site.name})`);
+      if (visitor) {
+        visitorId = visitor.id;
+        created = true;
+        audit(req, "visitor.add", `${visitor.firstName} ${visitor.lastName}`, `registered at the kiosk (${req.site.name})`);
+      }
     }
     const blocked = raw.prepare("SELECT blocked, first_name, last_name FROM visitors WHERE id = ?").get(visitorId);
     if (blocked.blocked) {
@@ -275,17 +339,31 @@ function createKioskRoutes({ db, kiosks, visitors, events = null, sites, clock, 
     res.json({ ok: true, already, firstName: visit.visitor.firstName, companyName: visit.companyName, hostName: visit.hostName ? visit.hostName.replace(/, ([^,]*)$/, " and $1") : null, noBadge: visitors.noBadgeNeeded(visit.id) });
   });
 
-  /** Check-out lookup: open visits at this site for this name, with the company only. */
+  /**
+   * Check-out lookup: the open visit at this site under this name to the company they say they
+   * visited. One answer for no such visit, the wrong company and a name tried too often: nothing.
+   */
   router.post("/checkout/lookup", (req, res) => {
     const name = String(req.body?.name || "").slice(0, 120);
     needFullName(name);
+    const companyId = Number(req.body?.companyId);
+    if (!Number.isInteger(companyId) || companyId <= 0) throw fail(400, "Please choose who you visited.");
     countLookup(req);
-    const wanted = new Set(visitors.findByName(name));
-    const open = visitors.openAtSite(req.site.id).filter((v) => wanted.has(v.visitorId)).slice(0, 5);
-    res.json({ matches: open.map((v) => ({ ref: makeRef(req.kiosk.id, "visit", v.id), firstName: v.visitor.firstName, companyName: v.companyName })) });
+    const ids = visitors.findByName(name);
+    if (guessedOut(req, ids)) return res.json({ matches: [] });
+    const wanted = new Set(ids);
+    const theirs = visitors.openAtSite(req.site.id).filter((v) => wanted.has(v.visitorId));
+    const open = theirs.filter((v) => v.companyId === companyId);
+    // Two of that name seeing the same company at once are told apart at the desk.
+    if (open.length !== 1) {
+      if (!open.length) countGuess(req, theirs.map((v) => v.visitorId));
+      return res.json({ matches: [] });
+    }
+    res.json({ matches: [{ ref: makeRef(req.kiosk.id, "visit", open[0].id), firstName: open[0].visitor.firstName }] });
   });
 
   router.post("/checkout", (req, res) => {
+    countVisit(req);
     const visitId = takeRef(req.kiosk.id, "visit", req.body?.ref);
     if (!visitId) throw fail(409, "That took a little long. Please start again.");
     const { visit } = visitors.checkOut(visitId, { method: "kiosk", by: `kiosk:${req.kiosk.name}` });

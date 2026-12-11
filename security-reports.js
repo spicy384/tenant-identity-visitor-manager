@@ -51,10 +51,10 @@ function createSecurityReports({ db, now = Date.now }) {
 
   /**
    * Keeps a message if it is an alarm notice or a guard report: { kind, id, duplicate } or,
-   * for anything else, { kind: null, reason }. source: "mailbox" or "upload".
+   * for anything else, { kind: null, reason }. source: "mailbox" or "upload". found: what the
+   * message is, when it has been read already (mail-reader.js reads it on a thread of its own).
    */
-  function ingest(message, { source = "upload" } = {}) {
-    const found = classify(message);
+  function ingest(message, { source = "upload", found = classify(message) } = {}) {
     if (!found.kind) return { kind: null, reason: found.reason };
     const receivedAt = Number(message.receivedAt) || now();
     if (found.kind === "alarm") {
@@ -257,7 +257,7 @@ function createSecurityReports({ db, now = Date.now }) {
   }
 
   const cleanKind = (kind) => {
-    if (!KINDS[kind]) throw fail(400, "That isn't an alarm account or a guard report site.");
+    if (!Object.hasOwn(KINDS, kind)) throw fail(400, "That isn't an alarm account or a guard report site.");
     return kind;
   };
   /** A site id from input: null for none, else an existing site. */

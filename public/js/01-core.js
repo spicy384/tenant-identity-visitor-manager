@@ -26,6 +26,9 @@ function h(tag, attrs = {}, ...children) {
     else if (key === "text") el.textContent = value;
     else if (key === "dataset") Object.assign(el.dataset, value);
     else if (key.startsWith("on") && typeof value === "function") el.addEventListener(key.slice(2).toLowerCase(), value);
+    // Only a function is ever a handler, and no link runs script: text from the server can't become either.
+    else if (key.startsWith("on") && key in el) continue;
+    else if (["href", "src", "action", "formaction"].includes(key) && /^\s*(javascript|vbscript):/i.test(String(value))) continue;
     else if (key in el && typeof value !== "string") el[key] = value;
     else el.setAttribute(key, value === true ? "" : value);
   }

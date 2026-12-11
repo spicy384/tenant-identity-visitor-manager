@@ -177,10 +177,11 @@ async function main() {
   const kiosk = client({ kiosk: true });
   const code = (await admin.post("/api/kiosks", { name: "Lobby", siteId: site.id })).data.code;
   await kiosk.post("/kiosk/api/pair", { code });
-  r = await kiosk.post("/kiosk/api/lookup", { name: "Grace Hopper" });
+  r = await kiosk.post("/kiosk/api/lookup", { name: "Grace Hopper", companyId: acme.id });
   const match = r.data.matches[0];
-  check("kiosk: an expected guest is offered their event's company and host first", match.companies[0].expected === true && match.companies[0].companyName === "Acme Corp" && match.companies[0].hostName === "Hana Host");
-  check("kiosk: listed once, not twice", match.companies.filter((c) => c.companyId === acme.id).length === 1 && match.companies.length === 2);
+  check("kiosk: an expected guest, saying who they are seeing, is offered their event's host", r.data.matches.length === 1 && match.expected === true && match.companyName === "Acme Corp" && match.hostName === "Hana Host", JSON.stringify(r.data));
+  const atBeta = (await kiosk.post("/kiosk/api/lookup", { name: "Grace Hopper", companyId: beta.id })).data.matches;
+  check("kiosk: at another company they know, their usual there, not the event's", atBeta.length === 1 && atBeta[0].companyName === "Beta LLC" && !atBeta[0].expected && atBeta[0].hostName === null, JSON.stringify(atBeta));
   r = await kiosk.post("/kiosk/api/checkin", { ref: match.ref, companyId: acme.id, hostId: host.id, purpose: "Meeting", details: { organization: "Navy", citizenship: "US" } });
   check("kiosk: checks in", r.data.ok);
   r = await desk.get(`/api/events?date=${day}`);

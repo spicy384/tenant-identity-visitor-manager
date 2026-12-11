@@ -11,7 +11,7 @@
  * links, and only the visits at its sites.
  */
 const { normalizeValue } = require("./fields");
-const { matchNames } = require("./names");
+const { matchNames, normalizeName } = require("./names");
 const { likeWord } = require("./directory");
 const { cleanDate, today, statusFor, recheckDays } = require("./clearance");
 const { countryCode } = require("./countries");
@@ -352,21 +352,30 @@ function createVisitors({ db, fields }) {
     return get(id);
   }
 
-  function update(id, input, { custom = new Map(), editable = [], sites = null } = {}) {
+  function update(id, input, { custom = new Map(), editable = [], sites = null, keepValidation = false } = {}) {
     const existing = get(id, { sites });
     if (!existing) throw fail(404, "No such visitor.");
     const v = clean(input, existing);
     const values = customValues(custom, { editable, current: existing.values });
     const next = { ...existing, ...v };
+    // Security validated a clearance for the name the record had. Under another name (more than
+    // capitals, accents or punctuation) it is no longer validated: Security checks it again.
+    // Unless it is Security renaming them (keepValidation): then it stays, and that is noted.
+    const renamed = Boolean(existing.clearanceValidatedAt) && normalizeName(`${existing.firstName} ${existing.lastName}`) !== normalizeName(`${next.firstName} ${next.lastName}`);
+    const cleared = renamed && !keepValidation;
     db.transaction(() => {
       raw.prepare(`UPDATE visitors SET first_name = ?, last_name = ?, organization = ?, visitor_type = ?, citizenship = ?, email = ?, phone = ?, notes = ?, clearance_level_id = ?, clearance_granted = ?,
         verified = ?, blocked = ?, updated_at = ? WHERE id = ?`)
         .run(next.firstName, next.lastName, next.organization, next.visitorType || "Guest", next.citizenship ?? null, next.email, next.phone, next.notes, next.clearanceLevel ?? null, next.clearanceGranted ?? null,
           next.verified ? 1 : 0, next.blocked ? 1 : 0, Date.now(), id);
+      if (cleared) raw.prepare("UPDATE visitors SET clearance_validated_at = NULL, clearance_validated_by = NULL WHERE id = ?").run(id);
       fields.writeValues(id, values);
     });
     nameCache = null;
-    return get(id, { sites });
+    const record = get(id, { sites });
+    // For the caller to note and tell Security (clearance.renamed); not part of the record.
+    if (renamed) Object.defineProperty(record, cleared ? "validationCleared" : "validationKept", { value: { from: `${existing.firstName} ${existing.lastName}`, to: `${record.firstName} ${record.lastName}` }, enumerable: false });
+    return record;
   }
 
   /**

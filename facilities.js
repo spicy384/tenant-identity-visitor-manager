@@ -388,10 +388,11 @@ function createFacilities({ db, sites, directory, now = Date.now }) {
     return { rate: cost.rate, source: cost.set ? "leaseRoom" : base.source, monthly: cost.monthly, baseRate: cost.baseRate, baseMonthly: cost.baseMonthly };
   }
 
-  /** The classifications, every site's rates and every company that has its own, for the caller's sites. */
+  /** The classifications, and the rates of the caller's sites and of the companies at them that have their own. */
   function rates({ scope = null } = {}) {
     const siteList = sites.list({ includeInactive: false }).filter((s) => !scope || scope.has(s.id)).map((s) => ({ siteId: s.id, name: s.name, rates: siteRates(s.id) }));
     const companies = raw.prepare("SELECT DISTINCT r.company_id, c.name FROM company_class_rates r JOIN companies c ON c.id = r.company_id ORDER BY c.name").all()
+      .filter((r) => !scope || directory.getCompany(r.company_id, { sites: scope }))
       .map((r) => ({ companyId: r.company_id, name: r.name, rates: companyRates(r.company_id) }));
     return { classes: rateClasses(), sites: siteList, companies };
   }
@@ -880,11 +881,12 @@ function createFacilities({ db, sites, directory, now = Date.now }) {
   }
 
   /** Gives an office, or sharePct of it, to a company from startDate, to endDate (its last day) or with no end. */
-  function assign(officeId, input = {}, { scope = null, by = null } = {}) {
+  function assign(officeId, input = {}, { scope = null, by = null, companyChecked = false } = {}) {
     const office = mustOffice(officeId, scope);
     if (office.unavailable) throw fail(409, `${office.name} is marked unavailable.`);
     if (!office.assignable) throw fail(409, `${office.name} is a ${office.roomType.name}, which isn't assigned to companies.`);
-    const company = directory.getCompany(Number(input.companyId));
+    // A company at the caller's own sites (companyChecked: a lease's own company, which the lease has checked).
+    const company = directory.getCompany(Number(input.companyId), companyChecked ? {} : { sites: scope });
     if (!company) throw fail(400, "Choose the company.");
     const startDate = dateInput(input.startDate, "start date");
     const endDate = dateInput(input.endDate, "end date", { optional: true });

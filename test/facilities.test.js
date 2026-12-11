@@ -369,6 +369,10 @@ async function main() {
   check("rates: not for a company at sites the account can't see", (await harborManager.put(`/api/facilities/company-rates/${initech.id}`, { rate: 2 })).status === 404);
   r = (await lee.get("/api/facilities/rates")).data;
   check("rates: listed", r.classes[0].name === "Unclassified" && r.sites.find((s) => s.siteId === harbor.id).rates[0] === 3 && r.companies.some((c) => c.companyId === acme.id && c.rates[0] === 2));
+  await manager.put(`/api/facilities/company-rates/${initech.id}`, { rate: 4 });
+  check("rates: a company's own rates aren't listed for an account that can't see the company", (await manager.get("/api/facilities/rates")).data.companies.some((c) => c.companyId === initech.id)
+    && !(await harborManager.get("/api/facilities/rates")).data.companies.some((c) => c.companyId === initech.id) && (await harborManager.get("/api/facilities/rates")).data.companies.some((c) => c.companyId === acme.id));
+  check("assigning: not to a company at sites the account can't see", (await harborManager.post(`/api/offices/${o101.id}/assignments`, { companyId: initech.id, startDate: "2031-01-01" })).status === 400);
 
   // --- assigning --------------------------------------------------------------------------------------
   check("assign: front desk can't", (await desk.post(`/api/offices/${o101.id}/assignments`, { companyId: acme.id, startDate: "2020-01-01" })).status === 403);

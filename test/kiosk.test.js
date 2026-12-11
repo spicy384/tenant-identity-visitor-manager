@@ -144,8 +144,9 @@ async function main() {
   check("kiosk: hosts are people who can host and are active, by the name they go by", r.data.hosts.map((h) => h.name).join() === "Bobby Host" && [...allKeys(r.data)].sort().join() === "hosts,id,name");
   check("kiosk: hosts at another site are left out", (await kiosk.get(`/kiosk/api/companies/${both.id}/hosts`)).data.hosts.length === 0);
   check("kiosk: a company at another site isn't there", (await kiosk.get(`/kiosk/api/companies/${riverCo.id}/hosts`)).status === 404);
-  check("kiosk: a lookup needs a full name", (await kiosk.post("/kiosk/api/lookup", { name: "Grace" })).status === 400 && (await kiosk.post("/kiosk/api/lookup", { name: "G H" })).status === 400);
-  r = await kiosk.post("/kiosk/api/lookup", { name: "Grace Hopper" });
+  check("kiosk: a lookup needs a full name", (await kiosk.post("/kiosk/api/lookup", { name: "Grace", companyId: acme.id })).status === 400 && (await kiosk.post("/kiosk/api/lookup", { name: "G H", companyId: acme.id })).status === 400);
+  check("kiosk: and who they are visiting, here: a name alone gets nothing", (await kiosk.post("/kiosk/api/lookup", { name: "Grace Hopper" })).status === 400 && (await kiosk.post("/kiosk/api/lookup", { name: "Grace Hopper", companyId: riverCo.id })).status === 400);
+  r = await kiosk.post("/kiosk/api/lookup", { name: "Grace Hopper", companyId: acme.id });
   check("kiosk: someone new isn't found", r.status === 200 && r.data.matches.length === 0);
 
   // --- a new visitor ------------------------------------------------------------------------------------
@@ -179,11 +180,12 @@ async function main() {
   check("kiosk: a bad email is refused", (await kiosk.post("/kiosk/api/checkin", { visitor: { firstName: "X", lastName: "Y", organization: "Z", citizenship: "US", contact: "not@mail" }, companyId: acme.id, purpose: "x" })).status === 400);
 
   // --- returning -------------------------------------------------------------------------------------------
-  r = await kiosk.post("/kiosk/api/lookup", { name: "grace hoper" });
+  r = await kiosk.post("/kiosk/api/lookup", { name: "grace hoper", companyId: acme.id });
   const match = r.data.matches[0];
-  check("kiosk: found again, typo and all", r.data.matches.length === 1 && match.firstName === "Grace" && match.companies[0].companyName === "Acme Corp" && match.companies[0].hostName === "Bobby Host", JSON.stringify(r));
+  check("kiosk: found again at the company she visits, typo and all, with her usual host", r.data.matches.length === 1 && match.firstName === "Grace" && match.companyName === "Acme Corp" && match.hostName === "Bobby Host", JSON.stringify(r));
+  check("kiosk: at a company she hasn't visited, the kiosk says nothing of her", JSON.stringify((await kiosk.post("/kiosk/api/lookup", { name: "Grace Hopper", companyId: both.id })).data) === "{\"matches\":[]}");
   const keys = [...allKeys(r.data)].sort().join();
-  check("kiosk: a lookup reveals only first name, companies and hosts, and what check-in still needs", keys === "citizenship,companies,companyId,companyName,firstName,hostId,hostName,matches,needs,organization,ref", keys);
+  check("kiosk: a lookup gives only her first name, the company chosen, her host there, and what check-in still needs", keys === "citizenship,companyId,companyName,firstName,hostId,hostName,matches,needs,organization,ref", keys);
   check("kiosk: ...which for Grace is nothing", match.needs.organization === false && match.needs.citizenship === false);
   check("kiosk: no surname, email or record id in it", !JSON.stringify(r.data).includes("Hopper") && !JSON.stringify(r.data).includes("navy") && !("id" in match));
   r = await kiosk.post("/kiosk/api/checkin", { ref: match.ref, companyId: acme.id, hostId: bob.id, purpose: "Meeting" });
@@ -192,25 +194,47 @@ async function main() {
   check("kiosk: an unknown ref is refused", r.status === 409);
 
   // --- checking out -------------------------------------------------------------------------------------------
-  r = await kiosk.post("/kiosk/api/checkout/lookup", { name: "Hopper Grace" });
-  check("kiosk: check-out finds the open visit, company only", r.data.matches.length === 1 && r.data.matches[0].companyName === "Acme Corp" && [...allKeys(r.data)].sort().join() === "companyName,firstName,matches,ref");
+  check("kiosk: check-out needs who they visited", (await kiosk.post("/kiosk/api/checkout/lookup", { name: "Hopper Grace" })).status === 400);
+  check("kiosk: the wrong company finds nothing, the same as a wrong name", JSON.stringify((await kiosk.post("/kiosk/api/checkout/lookup", { name: "Hopper Grace", companyId: both.id })).data) === "{\"matches\":[]}"
+    && JSON.stringify((await kiosk.post("/kiosk/api/checkout/lookup", { name: "Nobody Here", companyId: acme.id })).data) === "{\"matches\":[]}");
+  r = await kiosk.post("/kiosk/api/checkout/lookup", { name: "Hopper Grace", companyId: acme.id });
+  check("kiosk: check-out finds the open visit, by name and who they visited", r.data.matches.length === 1 && r.data.matches[0].firstName === "Grace" && [...allKeys(r.data)].sort().join() === "firstName,matches,ref");
   const outRef = r.data.matches[0].ref;
   check("kiosk: a visit ref can't be used to check in", (await kiosk.post("/kiosk/api/checkin", { ref: outRef, companyId: acme.id, purpose: "x" })).status === 409);
   r = await kiosk.post("/kiosk/api/checkout", { ref: outRef });
   check("kiosk: checks out", r.data.ok && r.data.firstName === "Grace");
   r = await admin.get("/api/visits");
   check("visits: closed at the kiosk", r.data.visits[0].checkoutMethod === "kiosk" && r.data.visits[0].checkedOutAt);
-  check("kiosk: nothing left to check out", (await kiosk.post("/kiosk/api/checkout/lookup", { name: "Grace Hopper" })).data.matches.length === 0);
+  check("kiosk: nothing left to check out", (await kiosk.post("/kiosk/api/checkout/lookup", { name: "Grace Hopper", companyId: acme.id })).data.matches.length === 0);
+  {
+    // A name tried against one company after another is given up on for a while: the right one too.
+    await kiosk.post("/kiosk/api/checkin", { visitor: { firstName: "Gil", lastName: "Guessed", organization: "Elsewhere Ltd", citizenship: "US" }, companyId: acme.id, purpose: "Meeting" });
+    const tries = [];
+    for (const name of ["Gil Guessed", "Guessed Gil", "gil gessed"]) tries.push((await kiosk.post("/kiosk/api/checkout/lookup", { name, companyId: both.id })).data.matches.length);
+    check("kiosk: a name tried against company after company is given up on, however it is spelled", tries.join() === "0,0,0" && (await kiosk.post("/kiosk/api/checkout/lookup", { name: "Gil Guessed", companyId: acme.id })).data.matches.length === 0
+      && (await kiosk.post("/kiosk/api/lookup", { name: "Gil Guessed", companyId: acme.id })).data.matches.length === 0);
+    const gil = (await admin.get("/api/visits?status=open")).data.visits.find((v) => v.visitor.firstName === "Gil");
+    check("kiosk: the desk checks them out all the same", (await admin.post(`/api/visits/${gil.id}/checkout`)).status === 200);
+    await admin.del(`/api/visitors/${gil.visitorId}`);
+  }
 
   // --- a second kiosk elsewhere ---------------------------------------------------------------------------------
   const riverKiosk = client({ kiosk: true });
   r = await admin.post("/api/kiosks", { name: "River iPad", siteId: river.id });
   await riverKiosk.post("/kiosk/api/pair", { code: r.data.code });
-  r = await riverKiosk.post("/kiosk/api/lookup", { name: "Grace Hopper" });
-  check("kiosk: at another site, a visitor is found but shows no companies from elsewhere", r.data.matches.length === 1 && r.data.matches[0].companies.length === 0);
+  r = await riverKiosk.post("/kiosk/api/lookup", { name: "Grace Hopper", companyId: both.id });
+  check("kiosk: at another site, where she hasn't been, she isn't offered", r.data.matches.length === 0);
+  r = await riverKiosk.post("/kiosk/api/checkin", { visitor: { firstName: "grace", lastName: "HOPPER", organization: "us navy", citizenship: "CA" }, companyId: both.id, hostId: riverHost.id, purpose: "Site visit" });
+  const hoppers = (await admin.get("/api/visitors?q=Hopper")).data.visitors;
+  check("kiosk: checking in there as someone new, she keeps her record (the same name and company of her own), unchanged", r.data.ok && r.data.hostName === "Rae River" && r.data.firstName === "Grace" && hoppers.length === 1 && hoppers[0].citizenship === "US" && hoppers[0].organization === "US Navy", JSON.stringify(hoppers));
+  r = await riverKiosk.post("/kiosk/api/lookup", { name: "Grace Hopper", companyId: both.id });
+  check("kiosk: and is known to that company from then on", r.data.matches.length === 1 && r.data.matches[0].hostName === "Rae River");
   check("kiosk: a ref from one kiosk is no good at another", (await kiosk.post("/kiosk/api/checkin", { ref: r.data.matches[0].ref, companyId: acme.id, purpose: "x" })).status === 409);
-  r = await riverKiosk.post("/kiosk/api/checkin", { ref: r.data.matches[0].ref, companyId: both.id, hostId: riverHost.id, purpose: "Site visit" });
-  check("kiosk: and can check in there", r.data.ok && r.data.hostName === "Rae River");
+  r = await riverKiosk.post("/kiosk/api/checkin", { visitor: { firstName: "Grace", lastName: "Hopper", organization: "Another Navy", citizenship: "US" }, companyId: both.id, purpose: "Site visit" });
+  const two = (await admin.get("/api/visitors?q=Hopper")).data.visitors;
+  check("kiosk: the same name from another company of their own is someone new, for the desk to look at", r.data.ok && r.data.already === false && two.length === 2 && two.some((v) => v.organization === "Another Navy" && v.verified === false));
+  await admin.post(`/api/visits/${(await admin.get("/api/visits?status=open")).data.visits.find((v) => v.visitor.organization === "Another Navy").id}/checkout`);
+  await admin.del(`/api/visitors/${two.find((v) => v.organization === "Another Navy").id}`);
 
   // --- staff ---------------------------------------------------------------------------------------------------------
   const pw = { desk: password(), viewer: password(), riverDesk: password() };
@@ -295,7 +319,7 @@ async function main() {
   check("access: ...and it can't be written", (await desk.put(`/api/visitors/${alan.id}`, { email: "x@y.example" })).status === 403);
   check("access: the last visit time can't be written by anyone", (await admin.put(`/api/visitors/${alan.id}`, { lastVisitAt: 1 })).status === 403);
   await desk.put(`/api/visitors/${grace.id}`, { blocked: true });
-  r = await kiosk.post("/kiosk/api/lookup", { name: "Grace Hopper" });
+  r = await kiosk.post("/kiosk/api/lookup", { name: "Grace Hopper", companyId: acme.id });
   r = await kiosk.post("/kiosk/api/checkin", { ref: r.data.matches[0].ref, companyId: acme.id, purpose: "Meeting" });
   check("blocked: the kiosk sends a blocked visitor to reception, without a visit", r.data.ok === false && r.data.seeReception === true && !(await admin.get("/api/visits?status=open&site=" + harbor.id)).data.visits.some((v) => v.visitor.firstName === "Grace"));
   check("blocked: the desk is stopped too, unless a manager agreed", (await desk.post("/api/visits", { visitorId: grace.id, siteId: harbor.id, companyId: acme.id })).status === 409 && (await desk.post("/api/visits", { visitorId: grace.id, siteId: harbor.id, companyId: acme.id, overrideBlock: true })).status === 200);
@@ -327,7 +351,7 @@ async function main() {
   r = await admin.post("/api/kiosks", { name: "Busy iPad", siteId: harbor.id });
   await busy.post("/kiosk/api/pair", { code: r.data.code });
   let limited = false;
-  for (let i = 0; i < 35 && !limited; i += 1) limited = (await busy.post("/kiosk/api/lookup", { name: `Someone Number${i}` })).status === 429;
+  for (let i = 0; i < 35 && !limited; i += 1) limited = (await busy.post("/kiosk/api/lookup", { name: `Someone Number${i}`, companyId: acme.id })).status === 429;
   check("limits: name lookups are rate-limited per kiosk", limited);
   const pairer = client({ kiosk: true });
   let blocked = false;

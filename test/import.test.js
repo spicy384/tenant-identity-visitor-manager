@@ -261,6 +261,11 @@ async function main() {
   check("csv: a quote never closed is refused, naming its line, not read as one long cell", r.status === 400 && /line 3 is never closed/.test(r.data.error));
   const semi = csvTable(Buffer.from("Card;Kind;Notes\n800;visitor;a, b\n801;tenant;\n", "utf8"));
   check("csv: semicolons, as some spreadsheets save CSV", semi.columns.map((c) => c.name).join() === "Card,Kind,Notes" && semi.rowCount === 2 && semi.rows()[0].Notes === "a, b");
+  // A file small on disk and vast in memory: thousands of columns over thousands of short rows.
+  const refusedCsv = (text) => { try { csvTable(Buffer.from(text, "utf8")); return null; } catch (error) { return error; } };
+  const wide = refusedCsv(`${Array.from({ length: 2000 }, (_, i) => `c${i}`).join(",")}\n${"a\n".repeat(2000)}`);
+  const long = refusedCsv(`Card\n${"1\n".repeat(20001)}`);
+  check("csv: too many columns, or too many rows, is refused before it is read into memory", wide?.status === 400 && /2,000 columns/.test(wide.message) && long?.status === 400 && /20,001 rows/.test(long.message) && csvTable(Buffer.from(`Card\n${"1\n".repeat(20000)}`, "utf8")).rowCount === 20000);
   const tabbed = csvTable(Buffer.from("Card\tKind\n900\tvisitor\n", "utf8"));
   check("csv: or tabs", tabbed.rows()[0].Kind === "visitor");
   const multi = csvTable(Buffer.from('Card,Notes\n1,"two\nlines"\n\n2,x\n', "utf8"));

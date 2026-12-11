@@ -44,11 +44,12 @@
       </form>
     </section>
 
-    <!-- Several visitors share that name. -->
-    <section id="which" class="screen" hidden>
-      <h1>Which one are you?</h1>
-      <div id="which-list" class="choices"></div>
-      <button type="button" class="btn link" data-action="new">I'm not on this list</button>
+    <!-- Who they are visiting (checking in) or visited (checking out): asked, never shown. -->
+    <section id="who" class="screen" hidden>
+      <h1 id="who-title">Who are you visiting?</h1>
+      <input id="who-search" class="big-input" autocapitalize="words" spellcheck="false" placeholder="Start typing the company's name" aria-label="Company" />
+      <div id="who-list" class="choices compact"></div>
+      <p id="who-error" class="error" role="alert"></p>
       <button type="button" class="btn link" data-action="home">Start again</button>
     </section>
 
@@ -67,17 +68,10 @@
       <button type="button" class="btn link" data-action="home">Start again</button>
     </section>
 
-    <!-- A returning visitor linked to several companies here. -->
-    <section id="pick-company" class="screen" hidden>
-      <h1 id="pick-company-title"></h1>
-      <p class="lead">Who are you visiting today?</p>
-      <div id="pick-company-list" class="choices"></div>
-      <button type="button" class="btn link" data-action="home">Start again</button>
-    </section>
 
     <!-- 3. New here, or something's different: who they are and who they're visiting. -->
     <section id="details" class="screen" hidden>
-      <h1 id="details-title">Nice to meet you</h1>
+      <h1 id="details-title">A few details</h1>
       <form id="details-form" class="stack" autocomplete="off">
         <div id="about-you" class="stack">
           <div class="row">
@@ -156,11 +150,6 @@
     </section>
 
     <!-- Checking out -->
-    <section id="out-which" class="screen" hidden>
-      <h1>Which visit is yours?</h1>
-      <div id="out-list" class="choices"></div>
-      <button type="button" class="btn link" data-action="home">Start again</button>
-    </section>
 
     <section id="out-confirm" class="screen" hidden>
       <h1 id="out-title"></h1>

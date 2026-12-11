@@ -24,6 +24,7 @@ const { createBadges } = require("./badges");
 const { createEvents } = require("./events");
 const { createSecurityReports } = require("./security-reports");
 const { createSecurityMailbox } = require("./security-mailbox");
+const { createMailReader } = require("./mail-reader");
 const { createSecurityMailRoutes } = require("./security-mail-routes");
 const { createMailer } = require("./mailer");
 const { createLeaseNotices } = require("./lease-notices");
@@ -271,7 +272,9 @@ const store = { read: db.readDoc, write: db.writeDoc };
 const entra = createEntra({ store, roles: () => access.listRoles({ kind: "user" }) });
 // Security's mail: alarm notices and guard reports, from the shared mailbox or dropped in.
 const securityReports = createSecurityReports({ db });
-const securityMailbox = createSecurityMailbox({ store, reports: securityReports, token: () => entra.appToken(), graphBase: () => entra.graphBase() });
+// Security's mail is read on a thread of its own, with a time and memory limit (mail-reader.js).
+const mailReader = createMailReader();
+const securityMailbox = createSecurityMailbox({ store, reports: securityReports, reader: mailReader, token: () => entra.appToken(), graphBase: () => entra.graphBase() });
 // Mail the app sends (its notices to staff), and the lease notices that go by it.
 const mailer = createMailer({ store, token: () => entra.appToken(), graphBase: () => entra.graphBase() });
 const leaseNotices = createLeaseNotices({ store, leases, directory, mailer, appUrl: APP_URL });
@@ -463,6 +466,10 @@ app.put("/api/sites/:id", admin, (req, res) => {
 });
 
 app.delete("/api/sites/:id", admin, (req, res) => {
+  // An API key limited to this site alone would be left limited to nothing, which a key can't
+  // be: it is never widened to every site instead. Remove it, or give it another site, first.
+  const only = apiClients.list().filter((c) => c.sites && c.sites.length === 1 && c.sites[0] === positiveInt(req.params.id));
+  if (only.length) throw fail(409, `${only.map((c) => c.name).join(", ")}: ${only.length === 1 ? "this API client is" : "these API clients are"} limited to this site alone. Remove ${only.length === 1 ? "it" : "them"}, or choose other sites for ${only.length === 1 ? "it" : "them"}, before removing the site.`);
   const site = sites.remove(positiveInt(req.params.id));
   // Accounts limited to it lose it; one left with no site at all is limited to nothing.
   const users = authGuard.loadUsers();
@@ -472,7 +479,7 @@ app.delete("/api/sites/:id", admin, (req, res) => {
   store.write("users", users);
   // API clients limited to it lose it too.
   for (const c of apiClients.list()) {
-    if (c.sites && c.sites.includes(site.id)) apiClients.update(c.id, { sites: c.sites.length > 1 ? c.sites.filter((x) => x !== site.id) : null });
+    if (c.sites && c.sites.includes(site.id)) apiClients.update(c.id, { sites: c.sites.filter((x) => x !== site.id) });
   }
   auditFrom(req, "site.remove", site.name);
   res.json({ ok: true });
@@ -559,7 +566,8 @@ app.delete("/api/companies/:id/contacts/:contactId", editDir, (req, res) => {
 function writePlan(ctx, entity, body, recordId = null) {
   const list = access.fieldsFor(ctx, entity, { recordId });
   const custom = access.checkWrite(ctx, entity, body || {}, list);
-  return { custom, editable: list.filter((f) => f.access === "edit"), callerSites: ctx.sites };
+  // Renamed by the Security role, a validated clearance stays validated: they are who validates it.
+  return { custom, editable: list.filter((f) => f.access === "edit"), callerSites: ctx.sites, keepValidation: access.isSecurity(ctx) };
 }
 
 app.post("/api/companies", editDir, (req, res) => {
@@ -647,7 +655,9 @@ app.put("/api/people/:id", editDir, (req, res) => {
   if (!before) throw fail(404, "No such person.");
   const record = directory.updatePerson(id, req.body || {}, writePlan(req.ctx, "person", req.body, id));
   auditFrom(req, "person.update", `${record.firstName} ${record.lastName}`, changeWords(req.body, before, record, PERSON_IDENTITY));
-  res.json({ ok: true, person: recordOut(req.ctx, "person", record) });
+  // Renamed, a validated clearance is no longer validated: Security checks it under the new name.
+  const validationCleared = clearance.noteRename(req, auditFrom, "person", record) || undefined;
+  res.json({ ok: true, person: recordOut(req.ctx, "person", validationCleared ? directory.getPerson(id) : record), validationCleared });
 });
 
 app.delete("/api/people/:id", admin, (req, res) => {
@@ -977,7 +987,7 @@ function importPeople(req, rows, { createCompanies = false, where, from = "CSV",
     if (row.site) patch.siteId = siteByName(req.ctx, row.site).id;
     const existingId = directory.findPersonMatch(company.id, { email: row.email, firstName: row.first_name, lastName: row.last_name });
     if (existingId) {
-      directory.updatePerson(existingId, patch, writePlan(req.ctx, "person", patch, existingId));
+      clearance.noteRename(req, auditFrom, "person", directory.updatePerson(existingId, patch, writePlan(req.ctx, "person", patch, existingId)));
       return "updated";
     }
     directory.createPerson(patch, writePlan(req.ctx, "person", patch));
@@ -1058,7 +1068,7 @@ function importVisitors(req, rows, { where, from = "CSV", skipProblems = false, 
   const linksWritable = list.some((f) => f.key === "companies" && f.access === "edit");
   const plan = (patch, id = null) => {
     const fieldList = access.fieldsFor(req.ctx, "visitor", { recordId: id });
-    return { custom: access.checkWrite(req.ctx, "visitor", patch, fieldList), editable: fieldList.filter((f) => f.access === "edit"), sites: req.ctx.sites };
+    return { custom: access.checkWrite(req.ctx, "visitor", patch, fieldList), editable: fieldList.filter((f) => f.access === "edit"), sites: req.ctx.sites, keepValidation: access.isSecurity(req.ctx) };
   };
   const counts = importRows(rows, (row) => {
     // Already on record, and those are to be skipped: nothing of the row is used, so nothing in
@@ -1081,7 +1091,7 @@ function importVisitors(req, rows, { where, from = "CSV", skipProblems = false, 
     if (existingId) {
       if (!visitors.get(existingId, { sites: req.ctx.sites })) throw fail(403, `${row.first_name} ${row.last_name} is on record at a site this account can't see.`);
       const before = visitors.get(existingId, { sites: req.ctx.sites });
-      visitors.update(existingId, patch, plan(patch, existingId));
+      clearance.noteRename(req, auditFrom, "visitor", visitors.update(existingId, patch, plan(patch, existingId)));
       if (link) visitors.setLink(existingId, link, { sites: req.ctx.sites });
       if (c) validateFromImport(req, { kind: "visitor", id: existingId, name, validatedAt: before.clearanceValidatedAt }, c, from, todayStr);
       return "updated";
@@ -1697,7 +1707,7 @@ app.use(createFacilityRoutes({ access, facilities, leases, directory, sites, aud
 app.use(createFinanceRoutes({ access, leases, billing, allotments, quickbooks, directory, auditFrom, appUrl: APP_URL, branding }));
 app.use(createInsuranceRoutes({ access, insurance, directory, auditFrom }));
 app.use(createBadgeRoutes({ access, badges, allotments, clearance, templates, events, visitors, directory, fields, admin, auditFrom, transaction: (fn) => db.transaction(fn) }));
-app.use(createSecurityMailRoutes({ access, reports: securityReports, mailbox: securityMailbox, admin, auditFrom,
+app.use(createSecurityMailRoutes({ access, reports: securityReports, mailbox: securityMailbox, mailReader, admin, auditFrom,
   // The app registration the mailbox is read with: its client ID for the setup steps, and whether it is set up.
   appInfo: () => { const c = entra.config(); return { clientId: c.clientId || null, ready: Boolean(c.tenantId && c.clientId && (c.clientSecret || entra.activeCertificate())) }; } }));
 

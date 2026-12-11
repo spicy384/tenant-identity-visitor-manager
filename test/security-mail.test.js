@@ -10,6 +10,7 @@ const crypto = require("crypto");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
+const zlib = require("zlib");
 const { createChecker } = require("./helpers/assert");
 const { openDatabase } = require("../db");
 const { generateKey } = require("../db-key");
@@ -18,7 +19,7 @@ const { pdfText, pdfLines, parseCMap } = require("../pdf-text");
 const { readMailFile } = require("../mail-files");
 const { classify, parseAlarm, parseGuardReport, htmlLines } = require("../security-mail");
 const { createSecurityReports } = require("../security-reports");
-const { createSecurityMailbox } = require("../security-mailbox");
+const { createSecurityMailbox, senderAllowed, failedSenderChecks } = require("../security-mailbox");
 const fx = require("./helpers/mail-fixtures");
 
 const { check, report } = createChecker("Security mail: alarms and guard reports");
@@ -58,6 +59,52 @@ check("pdf: a form that draws itself over and over is refused", refusedSoon("%PD
 check("pdf: so is a page tree that lists itself", refusedSoon("%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [2 0 R 2 0 R 2 0 R] >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n"));
 check("pdf: a character map is followed only so far", (() => { const t = Date.now(); parseCMap(Buffer.from("beginbfrange " + "<0000> <FFFF> <0000> ".repeat(20000) + "endbfrange")); parseCMap(Buffer.from("beginbfchar ".repeat(200000))); return Date.now() - t < 5000; })());
 check("html: a character number that is no character doesn't stop the reading", htmlLines("<p>a&#99999999;b &#65;&#xA0;c</p>")[0] === "a\ufffdb A c" && classify({ html: "<p>&#99999999;</p>", attachments: [] }).kind === null);
+// Files made to keep the reader busy or to use all the memory (found in a security review).
+check("pdf: objects that never close, each running to the end of the file, are given up on", refusedSoon(`%PDF-1.4\n${"1 0 obj<<".repeat(16000)}`));
+check("pdf: an object stream naming one large object hundreds of times is given up on", (() => {
+  let pairs = "";
+  for (let i = 0; i < 300; i += 1) pairs += `${1000 + i} 0 `;
+  const packed = zlib.deflateSync(Buffer.from(`${pairs}[${"1 ".repeat(400000)}]`, "latin1"));
+  const pdf = Buffer.concat([Buffer.from(`%PDF-1.5\n1 0 obj\n<< /Type /ObjStm /N 300 /First ${pairs.length} /Filter /FlateDecode /Length ${packed.length} >>\nstream\n`, "latin1"), packed, Buffer.from("\nendstream\nendobj\n", "latin1")]);
+  const t = Date.now();
+  let status = null;
+  try { pdfText(pdf); } catch (e) { status = e.status; }
+  return status === 400 && Date.now() - t < 5000;
+})());
+const soon = (fn, ms = 2000) => { const t = Date.now(); try { fn(); } catch { /* refused is fine too */ } return Date.now() - t < ms; };
+check("pdf: a long run of spaces inside a line is joined without delay", soon(() => pdfLines([{ items: [{ x: 0, end: 10, y: 100, size: 10, text: `${" ".repeat(80000)}x` }, { x: 15, end: 20, y: 100, size: 10, text: "b" }] }])));
+check("alarm: a line of spaces that isn't the end of the line is read without delay", soon(() => classify({ subject: "s", html: `<html><body><pre>Center 555-555-0100<br>Date...  Event/Operator Action...  Phone...  Point/User...<br>${" ".repeat(80000)}x<br></pre></body></html>`, text: "", attachments: [] })));
+check("alarm: a comment of endless lines stops growing", (() => {
+  const many = Array.from({ length: 20000 }, () => "more words here").join("<br>");
+  let alarm = null;
+  const quick = soon(() => { alarm = parseAlarm({ subject: ALARM_SUBJECT, html: fx.alarmHtml({ log: fx.SAMPLE_LOG }).replace("</pre>", `<br>${many}</pre>`) }); }, 4000);
+  return quick && (!alarm || alarm.log.every((e) => (e.comment || "").length < 9000));
+})());
+check(".eml: a header of thousands of parameters is read without delay", soon(() => readMailFile(Buffer.from(`From: a@b.example\r\nSubject: s\r\nContent-Type: multipart/mixed; boundary=x\r\n\r\n--x\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment${";filename*=a".repeat(20000)}\r\n\r\nbody\r\n--x--\r\n`, "latin1"))));
+check(".eml: an encoded file name, a stray % in one included", (() => {
+  const eml = (name) => readMailFile(Buffer.from(`From: a@b.example\r\nSubject: s\r\nContent-Type: multipart/mixed; boundary=x\r\n\r\n--x\r\nContent-Type: application/pdf\r\nContent-Disposition: attachment; filename*=UTF-8''${name}\r\n\r\nbody\r\n--x--\r\n`, "latin1"));
+  return eml("r%C3%A9sum%C3%A9.pdf").attachments[0].name === "résumé.pdf" && eml("100%.pdf").attachments[0].name === "100%.pdf";
+})());
+check(".msg: a list of sectors that names itself as its own next is refused, not followed", (() => {
+  const buf = Buffer.alloc(512 * 3, 0);
+  Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]).copy(buf, 0);
+  buf.writeUInt16LE(9, 0x1e);
+  buf.writeUInt16LE(6, 0x20);
+  buf.writeUInt32LE(0xfffffffe, 0x30);
+  buf.writeUInt32LE(4096, 0x38);
+  buf.writeUInt32LE(0xfffffffe, 0x3c);
+  buf.writeUInt32LE(0, 0x44);
+  for (let i = 0; i < 109; i += 1) buf.writeUInt32LE(0xffffffff, 0x4c + i * 4);
+  const t = Date.now();
+  return throwsStatus(() => readMailFile(buf), 400) && Date.now() - t < 2000;
+})());
+check(".msg: a sector size the format doesn't have is refused", (() => {
+  const buf = Buffer.alloc(1024, 0);
+  Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]).copy(buf, 0);
+  buf.writeUInt16LE(30, 0x1e);
+  buf.writeUInt16LE(6, 0x20);
+  return throwsStatus(() => readMailFile(buf), 400);
+})());
 check("html: scripts and styles left out, blocks and breaks as lines", htmlLines("<html><BODY class=x><style>p{}</style><p>One &amp; two</p><div>A <b>bold</b><br/>line\r\nwrapped</div><SCRIPT>bad()</script>end</body></html>").join("|") === "One & two|A bold|linewrapped|end");
 check("html: thousands of tags that never close take no time", (() => { const t = Date.now(); htmlLines("<script>".repeat(300000)); htmlLines("<".repeat(300000)); htmlLines("<body ".repeat(300000)); return Date.now() - t < 5000; })());
 check("pdf: a ToUnicode range counts up", parseCMap(Buffer.from("1 begincodespacerange <00> <FF> endcodespacerange 1 beginbfrange <41> <43> <0061> endbfrange")).map.get(0x43) === "c");
@@ -257,6 +304,34 @@ async function mailboxTests() {
   const past = await mailbox3.check({ by: "Sam" });
   check("mailbox: a message that can't be read is passed over, and the rest come in", past.ok && past.fetched === 3 && past.failed === 1 && past.duplicates === 2 && mailbox3.settings().since === "2027-01-04T12:30:00Z", JSON.stringify(past));
   check("mailbox: it is noted, without what it said", warned.length === 1 && /couldn't be read/.test(warned[0]) && !warned[0].includes("Lunch"));
+  // Read on a thread of its own, with a time limit: a message that would keep the reader busy
+  // costs that message, not the server.
+  const { createMailReader } = require("../mail-reader");
+  const reader = createMailReader();
+  const sorted = await reader.classify({ subject: "Activity Report", html: "<p>Activity Report provided by Example</p>", text: "", attachments: [{ name: "daily.pdf", type: "application/pdf", data: guardPdf }] });
+  check("reader: a message sorted on its own thread, its PDF whole", sorted.kind === "guard" && Buffer.isBuffer(sorted.pdf) && sorted.pdf.equals(guardPdf) && sorted.report.site === "Example Site");
+  const file = await reader.readFile(fx.emlFile({ subject: "Alarm – Wing A", html: alarmHtml, from: "notify@monitoring.example", messageId: "<a9@monitoring.example>" }));
+  check("reader: an email file taken apart and sorted there too", file.found.kind === "alarm" && file.message.messageId === "<a9@monitoring.example>" && file.message.html === alarmHtml);
+  let refusedFile = null;
+  try { await reader.readFile(Buffer.from("just some text")); } catch (error) { refusedFile = error; }
+  check("reader: a file that is no email is refused as before", refusedFile && refusedFile.status === 400);
+  reader.stop();
+  const hasty = createMailReader({ timeoutMs: 1 });
+  let gaveUp = null;
+  try { await hasty.classify({ subject: "s", html: "<p>x</p>", text: "", attachments: [] }); } catch (error) { gaveUp = error; }
+  check("reader: one that takes too long is given up on", gaveUp && gaveUp.status === 400 && /too long/.test(gaveUp.message));
+  hasty.stop();
+  const threaded = createSecurityMailbox({ store, reports: reports2, reader: { classify: async (m) => { if (m.subject === "Lunch") throw new Error("took too long"); return classify(m); } }, token: async () => "TOKEN", graphBase: () => "https://graph.example", fetchImpl, now: () => Date.UTC(2027, 0, 5), log: { warn: () => {} } });
+  threaded.save({ mailbox: "third@example.com" });
+  const viaReader = await threaded.check({ by: "Sam" });
+  check("mailbox: with a reader, one given up on is passed over and the rest come in", viaReader.ok && viaReader.fetched === 3 && viaReader.failed === 1 && viaReader.duplicates === 2, JSON.stringify(viaReader));
+  // The next page of mail is Microsoft's own address, or it isn't followed (the app's token goes with it).
+  const stray = [];
+  const elsewhere = createSecurityMailbox({ store, reports: reports2, token: async () => "TOKEN", graphBase: () => "https://graph.example", now: () => Date.UTC(2027, 0, 5), log: { warn: () => {} },
+    fetchImpl: async (url) => { stray.push(url); return { ok: true, status: 200, json: async () => ({ value: [], "@odata.nextLink": "https://elsewhere.example/next" }) }; } });
+  elsewhere.save({ mailbox: "fourth@example.com" });
+  await elsewhere.check({ by: "Sam" });
+  check("mailbox: a next page somewhere else isn't followed", stray.length === 1 && stray[0].startsWith("https://graph.example/"));
 }
 
 // --- over HTTP ----------------------------------------------------------------------------------------
@@ -304,6 +379,97 @@ async function waitFor(fn) {
 }
 
 let server;
+// Allowed senders: anyone can send to the mailbox, so each kind can be held to who may send it.
+async function senderTests() {
+  const docs = new Map();
+  const store = { read: (k, d) => (docs.has(k) ? JSON.parse(JSON.stringify(docs.get(k))) : d), write: (k, v) => docs.set(k, v) };
+  const db3 = openDatabase({ dataDir: fs.mkdtempSync(path.join(os.tmpdir(), "ivm-secmail3-")), key: generateKey() });
+  createSites({ db: db3 });
+  const reports3 = createSecurityReports({ db: db3 });
+  const alarm = (id, from, at) => ({ id, internetMessageId: `<${id}@x>`, subject: ALARM_SUBJECT, from: { emailAddress: { address: from } }, receivedDateTime: at, hasAttachments: false, body: { contentType: "html", content: alarmHtml } });
+  const guard = (id, from, at) => ({ id, internetMessageId: `<${id}@x>`, subject: "Activity Report", from: { emailAddress: { address: from } }, receivedDateTime: at, hasAttachments: true, body: { contentType: "html", content: "<p>Activity Report provided by Example</p>" } });
+  let messages = [];
+  const verdicts = { forged: "spf=fail smtp.mailfrom=elsewhere.example; dkim=none; dmarc=fail action=none header.from=monitoring.example; compauth=fail reason=000", fine: "spf=pass smtp.mailfrom=monitoring.example; dkim=pass; dmarc=pass action=none header.from=monitoring.example; compauth=pass reason=100" };
+  const headersOf = {};
+  const calls = [];
+  let headersDown = false;
+  const fetchImpl = async (url) => {
+    calls.push(url);
+    const u = new URL(url);
+    if (u.pathname.endsWith("/attachments")) return { ok: true, status: 200, json: async () => ({ value: [{ "@odata.type": "#microsoft.graph.fileAttachment", name: "daily.pdf", contentType: "application/pdf", size: guardPdf.length, contentBytes: guardPdf.toString("base64") }] }) };
+    if (u.searchParams.get("$select") === "internetMessageHeaders") {
+      if (headersDown) return { ok: false, status: 503, json: async () => ({}) };
+      const id = decodeURIComponent(u.pathname.split("/").pop());
+      return { ok: true, status: 200, json: async () => ({ internetMessageHeaders: headersOf[id] || [] }) };
+    }
+    const since = /receivedDateTime ge (\S+)/.exec(u.searchParams.get("$filter"))[1];
+    return { ok: true, status: 200, json: async () => ({ value: messages.filter((m) => m.receivedDateTime >= since) }) };
+  };
+  const mailbox = createSecurityMailbox({ store, reports: reports3, token: async () => "TOKEN", graphBase: () => "https://graph.example", fetchImpl, now: () => Date.UTC(2027, 0, 5), log: { warn: () => {} } });
+  const kept = () => ({ alarms: db3.raw.prepare("SELECT count(*) AS n FROM security_alarms").get().n, reports: db3.raw.prepare("SELECT count(*) AS n FROM guard_reports").get().n });
+  const headersAsked = () => calls.filter((c) => c.includes("internetMessageHeaders")).map((c) => /messages\/(\w+)\?/.exec(c)[1]).join();
+  const attachmentsAsked = () => calls.filter((c) => c.includes("/attachments")).map((c) => /messages\/(\w+)\/attachments/.exec(c)[1]).join();
+
+  check("senders: an address, or a whole domain; of the sender's own domain only", senderAllowed(["alerts@monitoring.example"], "Alerts@Monitoring.Example") && senderAllowed(["@monitoring.example"], "anyone@monitoring.example")
+    && !senderAllowed(["@monitoring.example"], "alerts@evil-monitoring.example") && !senderAllowed(["@monitoring.example"], "alerts@monitoring.example.evil.example") && !senderAllowed(["@monitoring.example"], "alerts@sub.monitoring.example")
+    && !senderAllowed(["alerts@monitoring.example"], "") && !senderAllowed(["@monitoring.example"], "@monitoring.example"));
+  check("senders: forged is what the mail system that took it in said, not what came with the message", failedSenderChecks([{ name: "Received", value: "x" }, { name: "Authentication-Results", value: verdicts.forged }])
+    && !failedSenderChecks([{ name: "Authentication-Results", value: verdicts.fine }, { name: "Authentication-Results", value: verdicts.forged }])
+    && failedSenderChecks([{ name: "authentication-results", value: verdicts.forged }, { name: "Authentication-Results", value: verdicts.fine }]) && !failedSenderChecks([]) && !failedSenderChecks(undefined));
+  mailbox.save({ enabled: true, mailbox: "security@example.com" });
+  let s = mailbox.settings();
+  check("senders: off to start with", s.alarmSendersOn === false && s.guardSendersOn === false && s.alarmSenders.length === 0 && s.verifySenders === true && s.turnedAway.length === 0);
+  check("senders: a list can't be on with nobody in it", throwsStatus(() => mailbox.save({ alarmSendersOn: true }), 400, /alarm notices/) && throwsStatus(() => mailbox.save({ guardSendersOn: true, guardSenders: " " }), 400, /guard reports/));
+  check("senders: each is an address or an @domain", throwsStatus(() => mailbox.save({ alarmSenders: "not-an-address" }), 400) && throwsStatus(() => mailbox.save({ alarmSenders: "@" }), 400) && throwsStatus(() => mailbox.save({ alarmSenders: "@nodot" }), 400)
+    && throwsStatus(() => mailbox.save({ alarmSenders: Array.from({ length: 51 }, (_, i) => `a${i}@x.example`) }), 400, /At most 50/));
+  s = mailbox.save({ alarmSendersOn: true, alarmSenders: "Alerts@Monitoring.Example\n@central.example, alerts@monitoring.example" });
+  check("senders: saved as typed, one on a line or with commas, each once and in small letters", s.alarmSendersOn && s.alarmSenders.join() === "alerts@monitoring.example,@central.example" && s.guardSendersOn === false);
+
+  // Alarm notices held to a list; guard reports from anyone still.
+  messages = [alarm("a1", "alerts@monitoring.example", "2027-01-03T10:00:00Z"), alarm("a2", "someone@elsewhere.example", "2027-01-03T11:00:00Z"), alarm("a3", "alerts@monitoring.example", "2027-01-03T12:00:00Z"), guard("g1", "stranger@elsewhere.example", "2027-01-03T13:00:00Z")];
+  headersOf.a1 = [{ name: "Authentication-Results", value: verdicts.fine }];
+  headersOf.a3 = [{ name: "Authentication-Results", value: verdicts.forged }, { name: "Authentication-Results", value: verdicts.fine }];
+  let r = await mailbox.check({ by: "Sam" });
+  check("senders: a notice from an allowed sender is kept; one from anyone else, or with a forged sender, isn't", r.ok && r.fetched === 4 && r.alarms === 1 && r.refused === 1 && r.unverified === 1 && kept().alarms === 1, JSON.stringify(r));
+  check("senders: a kind without a list comes from anyone", r.reports === 1 && kept().reports === 1);
+  check("senders: Microsoft is asked about a sender only when it is an allowed one", headersAsked() === "a1,a3", headersAsked());
+  s = mailbox.settings();
+  check("senders: the last turned away are listed, newest first: who from and why, never what it said", s.turnedAway.length === 2 && s.turnedAway[0].from === "alerts@monitoring.example" && s.turnedAway[0].why === "unverified" && s.turnedAway[1].from === "someone@elsewhere.example"
+    && s.turnedAway[1].why === "refused" && s.turnedAway[1].kind === "alarm" && !JSON.stringify(s).includes("BURGLARY"), JSON.stringify(s.turnedAway));
+  check("senders: and not met again", (await mailbox.check()).fetched === 1 && mailbox.settings().since === "2027-01-03T13:00:00Z");
+
+  // Guard reports held to a list too: a stranger's attachments aren't fetched at all.
+  mailbox.save({ guardSendersOn: true, guardSenders: ["@guards.example"], mailbox: "security2@example.com" });
+  mailbox.save({ mailbox: "security@example.com" });
+  messages = [guard("g2", "stranger@elsewhere.example", "2027-01-04T09:00:00Z"), guard("g3", "reports@guards.example", "2027-01-04T10:00:00Z"), alarm("a4", "reports@guards.example", "2027-01-04T11:00:00Z")];
+  calls.length = 0;
+  r = await mailbox.check({ by: "Sam" });
+  check("senders: a report from an allowed sender is kept, a stranger's attachment never fetched", r.fetched === 3 && r.reports === 1 && r.ignored === 1 && kept().reports === 2 && attachmentsAsked() === "g3", `${JSON.stringify(r)} ${attachmentsAsked()}`);
+  check("senders: each kind has its own list (a guard company can't send alarm notices)", r.refused === 1 && r.alarms === 0 && kept().alarms === 1);
+
+  // Not asking Microsoft: the address alone.
+  mailbox.save({ verifySenders: false, mailbox: "security3@example.com" });
+  messages = [alarm("a5", "alerts@monitoring.example", "2027-01-04T12:00:00Z")];
+  headersOf.a5 = [{ name: "Authentication-Results", value: verdicts.forged }];
+  calls.length = 0;
+  r = await mailbox.check({ by: "Sam" });
+  check("senders: without the forgery check, the address alone decides", r.alarms === 1 && headersAsked() === "");
+
+  // Microsoft not answering about a sender stops the check, loudly: the notice is met again.
+  mailbox.save({ verifySenders: true, mailbox: "security4@example.com" });
+  messages = [alarm("a6", "alerts@monitoring.example", "2027-01-04T13:00:00Z")];
+  headersDown = true;
+  r = await mailbox.check();
+  check("senders: if Microsoft can't be asked, the check fails and says so; nothing is passed over", r.ok === false && /HTTP 503/.test(r.error) && mailbox.settings().since === null && kept().alarms === 2);
+  headersDown = false;
+  r = await mailbox.check();
+  check("senders: and the notice comes in at the next one", r.ok && r.alarms === 1 && kept().alarms === 3);
+
+  // A file Security adds by hand isn't held to the lists.
+  check("senders: a file added by hand is a person's choice", reports3.ingest({ messageId: "<hand@x>", subject: ALARM_SUBJECT, from: "anyone@elsewhere.example", receivedAt: Date.UTC(2027, 0, 4), html: alarmHtml, text: "", attachments: [] }).kind === "alarm");
+  db3.close?.();
+}
+
 async function httpTests() {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "ivm-secmail-http-"));
   server = spawn(process.execPath, ["server.js"], {
@@ -433,6 +599,7 @@ async function httpTests() {
 (async () => {
   try {
     await mailboxTests();
+    await senderTests();
     await httpTests();
   } catch (error) {
     check(`no unexpected error (${error.stack})`, false);

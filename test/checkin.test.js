@@ -226,7 +226,7 @@ async function main() {
   // Gail checks in at the kiosk; the desk checks her ID, then hands over V-2.
   const kiosk = client({ kiosk: true });
   await kiosk.post("/kiosk/api/pair", { code: (await admin.post("/api/kiosks", { name: "Lobby", siteId: site.id })).data.code });
-  r = await kiosk.post("/kiosk/api/lookup", { name: "Gail Guest" });
+  r = await kiosk.post("/kiosk/api/lookup", { name: "Gail Guest", companyId: acme.id });
   check("kiosk: Gail's record has what check-in needs", r.data.matches[0].needs.organization === false && r.data.matches[0].needs.citizenship === false);
   await kiosk.post("/kiosk/api/checkin", { ref: r.data.matches[0].ref, companyId: acme.id, hostId: host.id, purpose: "Board meeting" });
   const gailWaiting = (await desk.get("/api/visits/badge-needed")).data.visits.find((v) => v.name === "Gail Guest");
@@ -496,6 +496,14 @@ async function main() {
   r = await harborDesk.get("/api/contacts?q=Riverton");
   check("contact: but finds them as a point of contact, by name", r.status === 200 && r.data.people.map((p) => p.id).join() === String(riverRita.id) && r.data.people[0].companyName === "River Partners", JSON.stringify(r.data));
   check("contact: and opens them", (await harborDesk.get(`/api/contacts/${riverRita.id}`)).data.person?.id === riverRita.id);
+  {
+    // Someone at another site is a contact only: who they are and how to reach them, not their notes or clearance.
+    await admin.put(`/api/people/${riverRita.id}`, { notes: "Prefers mornings", email: "rita@river.example" });
+    const far = (await harborDesk.get(`/api/contacts/${riverRita.id}`)).data.person;
+    const near = (await desk.get(`/api/contacts/${riverRita.id}`)).data.person;
+    check("contact: one at another site comes without notes or clearance; with them for staff who see that site", far.firstName === "Rita" && far.email === "rita@river.example" && !("notes" in far) && !("clearanceStatus" in far) && !("clearanceLevel" in far) && !Object.keys(far.custom || {}).length
+      && near.notes === "Prefers mornings", JSON.stringify(far));
+  }
   check("contact: which says the sites they're assigned to, for the desk's warning", r.data.people[0].assignedSiteIds.join() === String(other.id));
   const atRiverOnly = (await admin.post("/api/people", { firstName: "Paula", lastName: "Pinned", companyId: (await admin.post("/api/companies", { name: "Two Sites", sites: [{ siteId: site.id }, { siteId: other.id }] })).data.company.id, siteId: other.id })).data.person;
   check("contact: someone with a site of their own is assigned only there", (await harborDesk.get(`/api/contacts?q=Pinned`)).data.people[0].assignedSiteIds.join() === String(other.id), JSON.stringify(atRiverOnly));
@@ -585,8 +593,8 @@ async function main() {
   check("contacts http: each in the event's company", (await desk.put(`/api/events/${twoEvent.id}`, { hostIds: [second.id, riverRita.id] })).status === 400
     && (await desk.get(`/api/events/${twoEvent.id}`)).data.event.hosts.length === 2);
   await desk.post(`/api/events/${twoEvent.id}/guests`, { visitor: { firstName: "Kit", lastName: "Kiosker", organization: "Guest Co", citizenship: "US" } });
-  r = await kiosk.post("/kiosk/api/lookup", { name: "Kit Kiosker" });
-  check("contacts http: the kiosk offers the event's first", r.data.matches[0]?.companies[0].hostName === "Sol Second", JSON.stringify(r.data));
+  r = await kiosk.post("/kiosk/api/lookup", { name: "Kit Kiosker", companyId: acme.id });
+  check("contacts http: the kiosk offers the event's first", r.data.matches[0]?.hostName === "Sol Second" && r.data.matches[0].expected === true, JSON.stringify(r.data));
   r = await kiosk.post("/kiosk/api/checkin", { ref: r.data.matches[0].ref, companyId: acme.id, hostId: host.id, purpose: "Two contacts" });
   check("contacts http: the kiosk names them all", r.data.ok && r.data.hostName === "Hana Host and Sol Second", JSON.stringify(r.data));
   const kitVisit = (await desk.get("/api/visits?status=open&q=Kiosker")).data.visits[0];
