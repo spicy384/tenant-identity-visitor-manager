@@ -812,7 +812,7 @@ Home.
   it a lease of its own, with the same rates and yearly increase (not for a fixed rent: change
   that on the lease), which the lease it left notes among its changes. The months already invoiced with that office in the lease it left aren't
   billed again on its own lease, which lists them, unless that invoice is voided. A lease that has been
-  invoiced can't be deleted, only ended; Home shows the leases ending within 90 days. **A room shared
+  invoiced can't be deleted, only ended; Home shows the leases ending within 90 days and the lease notices that are due (neither for a company marked inactive: it has left, and its leases stay on the Leases page). **A room shared
   between companies** has a lease for each, giving its **share of the room** (50%, say). Each company
   pays that part of the room's rent, with its own rates and yearly increase, and is invoiced for it
   alone, rounded to the cent every year, so two shares can come to a cent or so more or less than the

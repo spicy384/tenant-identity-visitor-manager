@@ -692,6 +692,18 @@ async function main() {
   check("site limits: no charge for one either, however its id is written", tried.join() === "400,400,400,400" && (await elsewhereManager.post("/api/charges", { companyId: hooli.id, date: "2026-02-10", description: "Not theirs", quantity: 1, rate: 5 })).status === 404
     && !(await manager.get(`/api/charges?companyId=${hooli.id}`)).data.charges.some((c) => c.description === "Not theirs"), tried.join());
   check("site limits: a charge by a plain id, a number or its digits, still works", (await manager.post("/api/charges", { companyId: String(hooli.id), date: "2026-02-11", description: "By digits", quantity: 1, rate: 5 })).status === 200);
+  {
+    // The dashboard's "Leases ending soon" leaves out a company marked inactive: it has left.
+    const inDays = (n) => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10);
+    const dormant = await mk("Dormant Co");
+    const lease = (await manager.post("/api/leases", { companyId: dormant.id, rentMode: "fixed", monthlyRent: 500, startDate: inDays(-400), endDate: inDays(20), reference: "D-1" })).data.lease;
+    const ending = async () => (await manager.get("/api/leases/ending")).data.leases.some((l) => l.id === lease.id);
+    check("ending soon: a lease about to end is listed", lease?.id > 0 && await ending());
+    await admin.put(`/api/companies/${dormant.id}`, { active: false });
+    check("ending soon: not once its company is inactive, though the lease stays on the Leases page", !(await ending()) && (await manager.get("/api/leases")).data.leases.some((l) => l.id === lease.id && l.companyActive === false));
+    await admin.put(`/api/companies/${dormant.id}`, { active: true });
+    check("ending soon: and again when the company is active again", await ending());
+  }
   // --- a room shared between companies -----------------------------------------------------------------
   {
   const { escalate } = require("../rent-terms");

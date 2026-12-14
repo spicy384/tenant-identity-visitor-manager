@@ -294,6 +294,14 @@ async function httpTests() {
 
   check("see: Contracts reads leases but doesn't change them", (await cora.get(`/api/leases/${lease.id}`)).status === 200 && (await cora.put(`/api/leases/${lease.id}`, { notes: "x" })).status === 403);
   check("due: listed for those who see leases", (await cora.get("/api/leases/notices")).data.leases.map((l) => l.reference).join() === "A-1" && (await fin.get("/api/leases/notices")).status === 200 && (await vic.get("/api/leases/notices")).status === 403);
+  {
+    // Not on the dashboard for a company marked inactive: it has left. The lease keeps its notice date.
+    const companyId = (await cora.get(`/api/leases/${lease.id}`)).data.lease.companyId;
+    await admin.put(`/api/companies/${companyId}`, { active: false });
+    check("due: not listed for a company marked inactive, though the lease still says it is due", (await cora.get("/api/leases/notices")).data.leases.length === 0 && (await cora.get(`/api/leases/${lease.id}`)).data.lease.notice.state === "due");
+    await admin.put(`/api/companies/${companyId}`, { active: true });
+    check("due: listed again once the company is active", (await cora.get("/api/leases/notices")).data.leases.map((l) => l.reference).join() === "A-1");
+  }
   check("record: not a viewer, nor Finance", (await vic.put(`/api/leases/${lease.id}/notice`, { date: today })).status === 403 && (await fin.put(`/api/leases/${lease.id}/notice`, { date: today, intent: "renew" })).status === 403);
   // Contracts' work without seeing leases reaches none of them.
   const blind = (await admin.post("/api/roles", { name: "Clerk", contracts: true })).data.role;

@@ -145,7 +145,7 @@ function createLeases({ db, facilities, directory, files, now = Date.now }) {
 
   // --- reading ------------------------------------------------------------------------------------
 
-  const LEASE_SELECT = "SELECT l.*, c.name AS live_name FROM leases l LEFT JOIN companies c ON c.id = l.company_id";
+  const LEASE_SELECT = "SELECT l.*, c.name AS live_name, c.active AS company_active FROM leases l LEFT JOIN companies c ON c.id = l.company_id";
 
   /** A lease's offices (with their rents from the rates, for its share of each), and the sites they are at. */
   function officesOf(lease) {
@@ -320,6 +320,8 @@ function createLeases({ db, facilities, directory, files, now = Date.now }) {
       reference: r.reference || null,
       companyId: r.company_id,
       companyName: r.live_name || r.company_name,
+      // False once the company is marked inactive (it has left): its lease stays on record.
+      companyActive: r.company_active !== 0,
       startDate: r.start_date,
       // Always a date: the start when it commences then.
       commencementDate: commencementOf(r),
@@ -1065,9 +1067,13 @@ function createLeases({ db, facilities, directory, files, now = Date.now }) {
     return get(id);
   }
 
-  /** Leases whose notice date is near or has passed with no notice given, soonest first, at the caller's sites. */
-  function noticesDue({ scope = null } = {}) {
-    return list({ scope }).filter((l) => l.notice && ["due", "past"].includes(l.notice.state)).sort((a, b) => a.notice.deadline.localeCompare(b.notice.deadline));
+  /**
+   * Leases whose notice date is near or has passed with no notice given, soonest first, at the
+   * caller's sites. activeOnly: without those of a company marked inactive (it has left), as
+   * the dashboard lists them.
+   */
+  function noticesDue({ scope = null, activeOnly = false } = {}) {
+    return list({ scope }).filter((l) => l.notice && ["due", "past"].includes(l.notice.state) && (!activeOnly || l.companyActive)).sort((a, b) => a.notice.deadline.localeCompare(b.notice.deadline));
   }
 
   /** Records that a notice email of a kind went out for a lease's term. */
@@ -1148,10 +1154,14 @@ function createLeases({ db, facilities, directory, files, now = Date.now }) {
     return ids.map((id) => get(id, { scope })).filter(Boolean);
   }
 
-  /** Leases ending (or that ended) within `days` of today, at the caller's sites. */
+  /**
+   * Leases ending (or that ended) within `days` of today, at the caller's sites, for the
+   * dashboard. Not those of a company marked inactive: it has left, and there is nothing to
+   * chase. (Its leases stay on the Leases page.)
+   */
   function endingSoon({ scope = null, days = ENDING_DAYS } = {}) {
     const day = today();
-    return list({ scope }).filter((l) => l.endDate && dayNumber(l.endDate) - dayNumber(day) <= days && dayNumber(l.endDate) >= dayNumber(day) - 30)
+    return list({ scope }).filter((l) => l.companyActive && l.endDate && dayNumber(l.endDate) - dayNumber(day) <= days && dayNumber(l.endDate) >= dayNumber(day) - 30)
       .sort((a, b) => a.endDate.localeCompare(b.endDate));
   }
 

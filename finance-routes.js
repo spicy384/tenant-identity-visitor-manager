@@ -79,7 +79,7 @@ function createFinanceRoutes({ access, leases, billing, allotments, quickbooks, 
 
   /** Leases whose notice date is near or has passed with no notice recorded, soonest first. */
   router.get("/api/leases/notices", seesLeases, (req, res) => {
-    res.json({ leases: leases.noticesDue({ scope: scope(req) }) });
+    res.json({ leases: leases.noticesDue({ scope: scope(req), activeOnly: true }) });
   });
 
   router.get("/api/leases/:id", seesLeases, (req, res) => {

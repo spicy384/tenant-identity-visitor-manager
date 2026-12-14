@@ -304,7 +304,7 @@ const DASHBOARD_MODULES = {
   },
   leasesEnding: {
     title: "Leases ending soon",
-    description: "Leases that end within 90 days, or ended in the last 30.",
+    description: "Leases that end within 90 days, or ended in the last 30. Not those of inactive companies.",
     href: "#leases",
     async load() {
       const { leases } = await api("/api/leases/ending");
@@ -319,7 +319,7 @@ const DASHBOARD_MODULES = {
   },
   leaseNotices: {
     title: "Lease notices due",
-    description: "Leases whose tenant must soon say whether they are staying, or hasn't by the notice date.",
+    description: "Leases whose tenant must soon say whether they are staying, or hasn't by the notice date. Not those of inactive companies.",
     href: "#leases",
     async load() {
       const { leases } = await api("/api/leases/notices");
