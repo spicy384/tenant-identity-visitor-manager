@@ -1,4 +1,4 @@
-// 24-leases.js: Facilities > Leases (each company's agreements for offices: dates, rent,
+// 24-leases.js: Facilities > Leases & Agreements, its Leases tab (each company's agreements for offices: dates, rent,
 // deposit) and Facilities > Charges (billable items and hours logged against tenants, and the
 // price list they come from). Managers change leases; Managers and Finance log charges; both
 // pages are seen by anyone who sees facilities or the books. A lease with an end date has a
@@ -92,7 +92,31 @@ $("leases-add").addEventListener("click", async () => {
   }
 });
 
+for (const tab of $("leases-tabs").querySelectorAll("button")) {
+  tab.addEventListener("click", () => { location.hash = tab.dataset.pane === "agreements" ? "#leases/agreements" : "#leases"; });
+}
+
+/** Which of the page's two lists is shown: the one the address names, else the one last shown. */
+function leasesPane() {
+  const hash = location.hash;
+  if (hash.startsWith("#leases/agreements") || hash.startsWith("#agreement/")) state.leasesPane = "agreements";
+  else if (hash.startsWith("#leases") || hash.startsWith("#lease/")) state.leasesPane = "leases";
+  return state.leasesPane || "leases";
+}
+
+/** Leases & Agreements: the leases, or the agreements other than leases (30-agreements.js). */
 function showLeases() {
+  const pane = leasesPane();
+  for (const tab of $("leases-tabs").querySelectorAll("button")) {
+    tab.classList.toggle("is-active", tab.dataset.pane === pane);
+    tab.setAttribute("aria-selected", String(tab.dataset.pane === pane));
+  }
+  $("leases-pane").hidden = pane !== "leases";
+  $("agreements-pane").hidden = pane !== "agreements";
+  if (pane === "agreements") {
+    showAgreements();
+    return;
+  }
   $("leases-add").hidden = !canEditFacilities();
   loadLeases();
 }

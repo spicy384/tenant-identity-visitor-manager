@@ -75,6 +75,8 @@ const canEditFacilities = () => state.config?.access?.facilities === "edit";
 const canRecordNotice = () => Boolean(state.config?.access?.recordNotice);
 /** Writes MODs to leases and keeps their section templates: those who change leases, and Contracts. */
 const canDraftMods = () => Boolean(state.config?.access?.draftMods);
+/** Keeps agreements other than leases (room rentals and the rest): those who change leases, and Contracts. */
+const canEditAgreements = () => Boolean(state.config?.access?.editAgreements);
 /** The parties to a MOD's review this account answers for: operations, contracts, finance. */
 const modParties = () => state.config?.access?.modParties || [];
 /** Sees invoices, payments and balances (Settings > Roles). */

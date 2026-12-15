@@ -394,8 +394,13 @@
       <div id="rates-body" class="stack"></div>
     </section>
 
-    <!-- Leases and charges (24-leases.js) -->
-    <section id="view-leases" class="view" data-title="Leases" hidden>
+    <!-- Leases and charges (24-leases.js), and agreements other than leases (30-agreements.js) -->
+    <section id="view-leases" class="view" data-title="Leases &amp; Agreements" hidden>
+      <div class="tabs" id="leases-tabs" role="tablist" aria-label="Leases and agreements">
+        <button type="button" role="tab" data-pane="leases" class="is-active" aria-selected="true">Leases</button>
+        <button type="button" role="tab" data-pane="agreements" aria-selected="false">Agreements</button>
+      </div>
+      <div id="leases-pane">
       <div class="toolbar">
         <input type="search" id="leases-search" placeholder="Search company, reference or office" aria-label="Search leases" />
         <select id="leases-status" aria-label="Which leases">
@@ -409,6 +414,27 @@
         <button type="button" id="leases-add" class="primary">New lease</button>
       </div>
       <div class="table-wrap"><table class="table" id="leases-table"><thead></thead><tbody></tbody></table></div>
+      </div>
+      <div id="agreements-pane" hidden>
+        <div class="toolbar">
+          <input type="search" id="agreements-search" placeholder="Search company, title, reference or room" aria-label="Search agreements" />
+          <select id="agreements-kind" aria-label="Which kind of agreement">
+            <option value="">Every kind</option>
+            <option value="rental">Room rentals</option>
+            <option value="other">Other agreements</option>
+          </select>
+          <select id="agreements-status" aria-label="Which agreements">
+            <option value="open">Current and to do</option>
+            <option value="unsigned">Not signed</option>
+            <option value="unbilled">Rentals not billed</option>
+            <option value="ended">Past</option>
+            <option value="">All</option>
+          </select>
+          <span class="spacer"></span>
+          <button type="button" id="agreements-add" class="primary">New agreement</button>
+        </div>
+        <div class="table-wrap"><table class="table" id="agreements-table"><thead></thead><tbody></tbody></table></div>
+      </div>
     </section>
 
     <!-- MODs to leases (29-mods.js) -->
@@ -653,6 +679,7 @@
   <script src="/js/27-insurance.js"></script>
   <script src="/js/28-notices.js"></script>
   <script src="/js/29-mods.js"></script>
+  <script src="/js/30-agreements.js"></script>
   <script src="/js/13-app.js"></script>
 </body>
 </html>

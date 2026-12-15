@@ -851,6 +851,50 @@ CREATE TABLE IF NOT EXISTS insurance_certificates (
 );
 CREATE INDEX IF NOT EXISTS insurance_certificates_company ON insurance_certificates(company_id, expires_on);
 
+-- Agreements with companies other than leases (agreements.js), each with the papers kept with
+-- it. A facilities use agreement (kind 'rental') is signed each time a company rents a room by
+-- the hour: its day (start_date), room, times, hours and hourly rate, the fewest hours it is
+-- charged for if it has a minimum (min_hours), and the charge it is billed by once that is
+-- logged (charge_id). Any other kind runs from start_date to end_date
+-- (none: it runs on). signed_date: none until it is signed.
+CREATE TABLE IF NOT EXISTS agreements (
+  id INTEGER PRIMARY KEY,
+  kind TEXT NOT NULL DEFAULT 'other',
+  title TEXT NOT NULL,
+  reference TEXT,
+  company_id INTEGER REFERENCES companies(id) ON DELETE SET NULL,
+  company_name TEXT NOT NULL,
+  signed_date TEXT,
+  start_date TEXT NOT NULL,
+  end_date TEXT,
+  office_id INTEGER REFERENCES offices(id) ON DELETE SET NULL,
+  room_name TEXT,
+  start_time TEXT,
+  end_time TEXT,
+  hours REAL,
+  min_hours REAL,
+  hourly_rate REAL,
+  item_id INTEGER REFERENCES charge_items(id) ON DELETE SET NULL,
+  charge_id INTEGER REFERENCES charges(id) ON DELETE SET NULL,
+  notes TEXT,
+  created_by TEXT,
+  created_at INTEGER NOT NULL,
+  updated_by TEXT,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS agreements_company ON agreements(company_id, start_date);
+CREATE INDEX IF NOT EXISTS agreements_room ON agreements(office_id, start_date);
+
+CREATE TABLE IF NOT EXISTS agreement_documents (
+  id INTEGER PRIMARY KEY,
+  agreement_id INTEGER NOT NULL REFERENCES agreements(id) ON DELETE CASCADE,
+  file_id INTEGER NOT NULL REFERENCES stored_files(id),
+  description TEXT,
+  created_by TEXT,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS agreement_documents_agreement ON agreement_documents(agreement_id);
+
 -- The tenant badges a company may hold (badge-allotments.js), as a ledger that only grows
 -- unless a badge is lost: desks (an office's desks, once for each office the company has had,
 -- topped up if the office gains desks while it has it), paid (an extra badge, billed by

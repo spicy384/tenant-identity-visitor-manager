@@ -259,6 +259,7 @@ async function showCompanyDetail(id) {
     table);
   pane.append(head, peoplePanel, canReadFacilities() ? companyOfficesPanel(company) : "",
     canSeeLeases() ? companyLeasesPanel(company) : "",
+    canSeeLeases() ? companyAgreementsPanel(company) : "",
     canReadBadges() || canSeeLeases() ? companyBadgeAllotmentPanel(company) : "",
     canSeeLeases() ? companyInsurancePanel(company) : "");
   loadCompanies();

@@ -517,6 +517,8 @@ function createAccess({ db, fields }) {
   const canRecordNotice = (ctx) => canEditFacilities(ctx) || (canDoContracts(ctx) && (canReadFacilities(ctx) || canReadFinance(ctx)));
   /** Writes MODs to leases and keeps their section templates: those who change leases (Managers), and Contracts where it sees leases. */
   const canDraftMods = canRecordNotice;
+  /** Keeps agreements other than leases (a room rented by the hour, and any other): those who change leases, and Contracts. */
+  const canEditAgreements = canRecordNotice;
   /**
    * The parties to a MOD's review this account answers for: Operations (those who change
    * leases), Contracts, and Finance (those who keep the books), each where it sees leases.
@@ -657,7 +659,7 @@ function createAccess({ db, fields }) {
     canSeeClearances,
     canManageBadges,
     canReadFacilities,
-    canEditFacilities, canReadFinance, canEditFinance, canEditCharges, canDoContracts, canRecordNotice, canDraftMods, modParties,
+    canEditFacilities, canReadFinance, canEditFinance, canEditCharges, canDoContracts, canRecordNotice, canDraftMods, canEditAgreements, modParties,
     fieldEntitiesFor,
     canManageFields,
     fieldsFor,

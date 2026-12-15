@@ -13,7 +13,7 @@ The design and decisions are in [PLAN.md](PLAN.md).
 
 - **Sections.** The header has Home, Tenants (companies, people, their badges, temporary badges), Visitors (in
   the building, expected, visitors, the visit log, visitor badges), Facilities (floor plans,
-  offices, rates, leases, insurance and charges: for roles given facilities access, and Finance), Finance
+  offices, rates, leases and agreements, insurance and charges: for roles given facilities access, and Finance), Finance
   (invoices, balances, payments, billing settings: for roles given finance access), Security (the clearance queue,
   re-checks and expiry, alarms and guard reports, all badges: for Security and administrators,
   alarms and guard reports for Security only) and Settings
@@ -164,7 +164,7 @@ The design and decisions are in [PLAN.md](PLAN.md).
 - **CSV import and export**, an **encrypted backup download** and an **audit log** that
   says who a person, visitor or company was and now is when a change renames them or moves them
   (name, company, organization, email), lists every cell of a field-access change, and notes each
-  time a lease document, a certificate's copy or a guard report's PDF is opened. For every
+  time a lease document, an agreement's document, a certificate's copy or a guard report's PDF is opened. For every
   other field it records which changed, never the value. Settings > Audit log filters it by user,
   action (or a group of them, such as every badge action), sign-ins (only, or none), the start
   of an IP address, and dates; click a user or an address in it to see only theirs.
@@ -682,9 +682,9 @@ Home.
   and keeps the books: it logs charges, makes and issues invoices, records payments, and keeps
   the billing settings and the QuickBooks connection. Administrators can do it all. Settings >
   Roles gives any role finance access (none, read, or read and change). The built-in
-  **Contracts** role reads the tenants and their leases, and records the notice a tenant
-  gives on one; Settings > Roles gives any other role that with **Does Contracts' work**.
-- **Leases** (Facilities > Leases, also under Finance > Leases, and the Leases panel on a company's page): a company's agreement for offices, from a start date to an
+  **Contracts** role reads the tenants and their leases, records the notice a tenant
+  gives on one, and keeps the agreements other than leases; Settings > Roles gives any other role that with **Does Contracts' work**.
+- **Leases** (Facilities > Leases & Agreements, also under Finance, and the Leases panel on a company's page): a company's agreement for offices, from a start date to an
   end date (none: month to month), with a reference, a deposit and notes. Rent comes from the
   rates or is a fixed amount a month. A lease has its own **rates by classification** (Unclassified,
   SCAR, SCIF and so on), as they were when it began, and a room ticked **Custom rate** has its own
@@ -709,6 +709,33 @@ Home.
   the lease, the room joins from the From date you give (not before the lease starts) to the
   lease's end, and its rent is added from that day. With several leases running, each is
   offered. A room someone else has for some of that time can't join until it is free.
+- **Agreements** (the **Agreements** tab of Facilities > Leases & Agreements, and the
+  Agreements panel on a company's page): the agreements with a company other than its leases,
+  each with its papers. A **facilities use agreement** is for a company that rents a room by
+  the hour, with or without a lease, and is signed each time: the room (conference and other
+  shared rooms come first in the list), the day, the times and the hourly rate, typed or taken
+  from a price list item charged by the hour. Its hours are the time between the two, and its
+  amount the hours at the rate. An agreement can set its own **minimum hours charged**: a
+  rental shorter than that is still made, and is charged for the minimum (one hour rented
+  under a two-hour minimum is charged as two). A room is rented to one company at a time: a rental that
+  overlaps another of the same room is refused, and says who has it. **Another agreement**
+  (parking, storage, anything else) has a title and the dates it runs, or no end date. Either
+  has an optional reference and the date it was signed; until that is filled in it shows
+  **Not signed**. **Add documents** keeps the signed agreement and anything that goes with it
+  (PDF, Word, Excel, PNG or JPEG, up to 25 MB each), and can mark the agreement signed at the
+  same time. A company that only rents a room is added under Tenants > Companies like any other.
+  - **Billing a rental.** **Log charge** (or the box ticked when the agreement is added) puts
+    the rental on the Charges page as the hours charged at the hourly rate (saying so when that is the minimum), for Finance to invoice with
+    the company's other charges. Until an invoice holds that charge it follows the agreement:
+    change the times or the rate and the charge changes with them. Once it is invoiced, the
+    company, room, day, times, minimum and rate stay as billed (the notes, reference and signed date
+    still change), and the agreement can't be deleted. A rental with an amount and no charge
+    shows **Not billed**, and the list can show only those.
+  - **Who does what.** Anyone who sees leases sees agreements. Those who change leases
+    (Managers), and Contracts, add and change them and their documents. Managers and Finance
+    log a rental's charge and take it away. Each account sees the agreements of the companies
+    at its sites, and rents out the rooms at its sites. The audit log records each one added,
+    changed or deleted, and each time one of its documents is opened.
 - **Changes to a lease.** A lease keeps every change made after it began, numbered in order, on its
   page under **Changes**: the date it took effect, what changed, the monthly rent before and
   after with the difference, who recorded it and when, and a note (the MOD's number or the

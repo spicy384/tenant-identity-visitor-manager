@@ -68,7 +68,7 @@ const SECTIONS = [
     { view: "offices", href: "#offices", label: "Rooms", show: canReadFacilities },
     { view: "roomtypes", href: "#roomtypes", label: "Room types", show: canReadFacilities },
     { view: "rates", href: "#rates", label: "Rates", show: canReadFacilities },
-    { view: "leases", href: "#leases", label: "Leases", show: canSeeLeases },
+    { view: "leases", href: "#leases", label: "Leases & Agreements", show: canSeeLeases },
     { view: "mods", href: "#mods", label: "MODs", show: canSeeLeases },
     { view: "insurance", href: "#insurance", label: "Insurance", show: canSeeLeases },
     { view: "charges", href: "#charges", label: "Charges", show: canSeeLeases }
@@ -77,7 +77,7 @@ const SECTIONS = [
     { view: "invoices", href: "#invoices", label: "Invoices", show: canReadFinance },
     { view: "balances", href: "#balances", label: "Balances", show: canReadFinance },
     { view: "payments", href: "#payments", label: "Payments", show: canReadFinance },
-    { view: "leases", href: "#leases", label: "Leases", show: canSeeLeases },
+    { view: "leases", href: "#leases", label: "Leases & Agreements", show: canSeeLeases },
     { view: "mods", href: "#mods", label: "MODs", show: canSeeLeases },
     { view: "charges", href: "#charges", label: "Charges", show: canSeeLeases },
     { view: "finance-settings", href: "#finance-settings", label: "Billing settings", show: canEditFinance }
@@ -284,6 +284,11 @@ function route() {
   if (name === "lease" && sub && canSeeLeases()) {
     if (state.view !== "leases") { showView("leases"); showLeases(); }
     openLease(Number(sub));
+    return;
+  }
+  if (name === "agreement" && sub && canSeeLeases()) {
+    if (state.view !== "leases") { showView("leases"); showLeases(); }
+    openAgreement(Number(sub));
     return;
   }
   if (name === "mod" && sub && canSeeLeases()) {

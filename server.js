@@ -40,6 +40,8 @@ const { createAllotments } = require("./badge-allotments");
 const { createStoredFiles } = require("./stored-files");
 const { createInsurance } = require("./insurance");
 const { createInsuranceRoutes } = require("./insurance-routes");
+const { createAgreements } = require("./agreements");
+const { createAgreementRoutes } = require("./agreement-routes");
 const { createQuickBooks } = require("./quickbooks");
 const { createFinanceRoutes } = require("./finance-routes");
 const { createClearanceRoutes } = require("./clearance-routes");
@@ -257,6 +259,7 @@ const mods = createMods({ db, leases, facilities, files: storedFiles });
 const billing = createBilling({ db, leases, directory });
 const allotments = createAllotments({ db, billing, today: leases.today });
 const insurance = createInsurance({ db, files: storedFiles, today: leases.today });
+const agreements = createAgreements({ db, facilities, directory, files: storedFiles, billing, today: leases.today });
 const quickbooks = createQuickBooks({ db, billing });
 const visitors = createVisitors({ db, fields });
 const kiosks = createKiosks({ db });
@@ -405,7 +408,7 @@ app.get("/api/config", (req, res) => {
   const ctx = req.ctx;
   res.json({
     version: pkg.version,
-    access: { role: ctx.role?.id || null, roles: ctx.roles.map((r) => r.id), roleName: ctx.roles.map((r) => r.name).join(", ") || null, isAdmin: ctx.isAdmin, directory: ctx.directory, visitors: ctx.visitors, badges: ctx.badges, clearances: access.canSeeClearances(ctx), facilities: ctx.facilities, finance: ctx.finance, fieldEntities: access.fieldEntitiesFor(ctx), alarms: access.canReadAlarms(ctx), contracts: access.canDoContracts(ctx), recordNotice: access.canRecordNotice(ctx), draftMods: access.canDraftMods(ctx), modParties: access.modParties(ctx), correctVisits: access.canCorrectVisits(ctx), sitesLimited: Boolean(ctx.sites) },
+    access: { role: ctx.role?.id || null, roles: ctx.roles.map((r) => r.id), roleName: ctx.roles.map((r) => r.name).join(", ") || null, isAdmin: ctx.isAdmin, directory: ctx.directory, visitors: ctx.visitors, badges: ctx.badges, clearances: access.canSeeClearances(ctx), facilities: ctx.facilities, finance: ctx.finance, fieldEntities: access.fieldEntitiesFor(ctx), alarms: access.canReadAlarms(ctx), contracts: access.canDoContracts(ctx), recordNotice: access.canRecordNotice(ctx), draftMods: access.canDraftMods(ctx), editAgreements: access.canEditAgreements(ctx), modParties: access.modParties(ctx), correctVisits: access.canCorrectVisits(ctx), sitesLimited: Boolean(ctx.sites) },
     branding: branding(),
     visits: access.canReadVisitors(ctx) ? { here: visitors.hereNow(ctx.sites), review: visitors.reviewCount(ctx.sites), expected: events.expectedCount(ctx.sites), badgesLeft: access.canReadBadges(ctx) ? badges.leftCount(ctx.sites) : 0, tempOverdue: access.canReadBadges(ctx) ? badges.overdueCount(ctx.sites) : 0 } : null,
     // Level names only for roles that see them; the rest see badge template images.
@@ -1706,6 +1709,7 @@ app.use(clearanceRoutes.router);
 app.use(createFacilityRoutes({ access, facilities, leases, directory, sites, auditFrom }));
 app.use(createFinanceRoutes({ access, leases, billing, allotments, quickbooks, directory, auditFrom, appUrl: APP_URL, branding }));
 app.use(createInsuranceRoutes({ access, insurance, directory, auditFrom }));
+app.use(createAgreementRoutes({ access, agreements, directory, auditFrom }));
 app.use(createBadgeRoutes({ access, badges, allotments, clearance, templates, events, visitors, directory, fields, admin, auditFrom, transaction: (fn) => db.transaction(fn) }));
 app.use(createSecurityMailRoutes({ access, reports: securityReports, mailbox: securityMailbox, mailReader, admin, auditFrom,
   // The app registration the mailbox is read with: its client ID for the setup steps, and whether it is set up.
