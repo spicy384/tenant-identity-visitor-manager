@@ -221,6 +221,22 @@ async function main() {
   check("list: by words in the company, title, reference or room", (await ids(mel, "?q=fua-1a")).join() === String(fua.id) && (await ids(mel, "?q=parking")).join() === String(parking.id) && (await ids(mel, "?q=annex")).length === 1);
   check("list: those not signed, and rentals not billed", (await ids(mel, "?status=unsigned")).length === 2 && (await ids(mel, "?status=unbilled")).length === 2);
 
+  // --- Home: the rentals coming up ---------------------------------------------------------------------
+  const soon = (await mel.post("/api/agreements", { ...rental, companyId: contoso.id, date: inDays(0), startTime: "15:00", endTime: "16:00", reference: "FUA-TODAY" })).data.agreement;
+  const far = (await mel.post("/api/agreements", { ...rental, companyId: contoso.id, date: inDays(31), reference: "FUA-FAR" })).data.agreement;
+  const gone = (await mel.post("/api/agreements", { ...rental, companyId: contoso.id, date: inDays(-1), reference: "FUA-GONE" })).data.agreement;
+  r = await cora.get("/api/agreements/upcoming");
+  const upcoming = r.data.agreements;
+  check("home: rentals today and in the next 30 days, soonest first", r.status === 200 && upcoming[0].id === soon.id && upcoming.every((a, i) => a.kind === "rental" && (i === 0 || `${upcoming[i - 1].startDate} ${upcoming[i - 1].startTime}` <= `${a.startDate} ${a.startTime}`))
+    && upcoming.some((a) => a.id === fua.id) && !upcoming.some((a) => a.id === far.id || a.id === gone.id || a.id === parking.id), upcoming.map((a) => `${a.id}:${a.startDate}`).join());
+  check("home: for those who see leases only", (await fin.get("/api/agreements/upcoming")).status === 200 && (await vic.get("/api/agreements/upcoming")).status === 403 && (await desk.get("/api/agreements/upcoming")).status === 403);
+  check("home: at the site chosen", (await mel.get(`/api/agreements/upcoming?site=${harbor.id}`)).data.agreements.length === upcoming.length && (await mel.get(`/api/agreements/upcoming?site=${river.id}`)).data.agreements.length === 0
+    && (await harborMel.get(`/api/agreements/upcoming?site=${river.id}`)).status === 403);
+  const prefsOf = async (c) => (await c.get("/api/me/prefs")).data;
+  check("home: Managers and Contracts start with the panel; Finance can add it; a viewer and front desk aren't offered it", (await prefsOf(mel)).dashboard.includes("roomRentals") && (await prefsOf(cora)).dashboard.includes("roomRentals")
+    && (await prefsOf(fin)).available.includes("roomRentals") && !(await prefsOf(fin)).dashboard.includes("roomRentals") && !(await prefsOf(vic)).available.includes("roomRentals") && !(await prefsOf(desk)).available.includes("roomRentals"));
+  for (const a of [soon, far, gone]) await mel.del(`/api/agreements/${a.id}`);
+
   // --- its documents -----------------------------------------------------------------------------------
   const pdf = Buffer.from("%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n", "latin1");
   check("documents: not added by Finance or a viewer", (await fin.upload(`/api/agreements/${fua.id}/documents?name=signed.pdf`, pdf)).status === 403 && (await vic.upload(`/api/agreements/${fua.id}/documents?name=signed.pdf`, pdf)).status === 403);

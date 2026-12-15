@@ -77,6 +77,13 @@ function createAgreementRoutes({ access, agreements, directory, auditFrom }) {
     }) });
   });
 
+  /** Rooms rented today and in the next 30 days, soonest first, for Home: at the site asked for, if any. */
+  router.get("/api/agreements/upcoming", seesAgreements, (req, res) => {
+    const siteId = positiveInt(req.query.site);
+    if (siteId && !access.siteVisible(req.ctx, siteId)) throw fail(403, "This account can't see that site.");
+    res.json({ agreements: agreements.upcomingRentals({ companies: companies(req), siteId }) });
+  });
+
   /** The rooms a rental can be for: those at the caller's sites, with no more than says which is which. */
   router.get("/api/agreements/rooms", seesAgreements, (req, res) => {
     res.json({ rooms: agreements.rooms({ scope: scope(req) }) });

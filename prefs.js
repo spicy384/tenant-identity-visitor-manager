@@ -36,6 +36,7 @@ function createPrefs({ db, access, themes = { has: (id) => id === STANDARD_THEME
     occupancy: (ctx) => access.canReadFacilities(ctx),
     leasesEnding: (ctx) => access.canReadFacilities(ctx) || access.canReadFinance(ctx),
     leaseNotices: (ctx) => access.canReadFacilities(ctx) || access.canReadFinance(ctx),
+    roomRentals: (ctx) => access.canReadFacilities(ctx) || access.canReadFinance(ctx),
     insurance: (ctx) => access.canReadFacilities(ctx) || access.canReadFinance(ctx),
     insuranceExpiring: (ctx) => access.canReadFacilities(ctx) || access.canReadFinance(ctx),
     overdueInvoices: (ctx) => access.canReadFinance(ctx)
@@ -44,10 +45,10 @@ function createPrefs({ db, access, themes = { has: (id) => id === STANDARD_THEME
   const DEFAULTS = {
     security: ["clearanceQueue", "alarms", "rechecks", "debriefed", "badgesOut", "temporaryOut", "here"],
     responder: ["alarms", "guardReports"],
-    admin: ["here", "expected", "badgeNeeded", "rechecks", "badgesOut", "temporaryOut", "tenants", "occupancy", "overdueInvoices", "leasesEnding", "leaseNotices", "insurance"],
-    contracts: ["leaseNotices", "leasesEnding", "insurance", "tenants", "occupancy"],
+    admin: ["here", "expected", "badgeNeeded", "rechecks", "badgesOut", "temporaryOut", "tenants", "occupancy", "overdueInvoices", "leasesEnding", "leaseNotices", "roomRentals", "insurance"],
+    contracts: ["leaseNotices", "roomRentals", "leasesEnding", "insurance", "tenants", "occupancy"],
     finance: ["overdueInvoices", "leasesEnding", "insurance", "occupancy", "tenants"],
-    manager: ["badgeNeeded", "expected", "here", "review", "badgesOut", "temporaryOut", "tenants", "occupancy", "leasesEnding", "leaseNotices", "insuranceExpiring", "insurance", "overdueInvoices"],
+    manager: ["badgeNeeded", "expected", "here", "review", "badgesOut", "temporaryOut", "tenants", "occupancy", "leasesEnding", "leaseNotices", "roomRentals", "insuranceExpiring", "insurance", "overdueInvoices"],
     other: ["badgeNeeded", "expected", "here", "review", "badgesOut", "temporaryOut", "tenants", "occupancy", "leasesEnding", "insurance", "overdueInvoices"]
   };
 

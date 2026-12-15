@@ -331,6 +331,23 @@ const DASHBOARD_MODULES = {
       })), "No tenant's notice is due.", { more: "#leases" }) };
     }
   },
+  roomRentals: {
+    title: "Room rentals coming up",
+    description: "Rooms rented by the hour under a facilities use agreement, today and in the next 30 days, soonest first.",
+    href: "#leases/agreements",
+    async load() {
+      const { agreements } = await api(`/api/agreements/upcoming?${siteParams()}`);
+      const today = localToday();
+      // One not signed yet needs seeing to before the day.
+      return { count: agreements.length, attention: agreements.some((a) => !a.signedDate), body: dashList(agreements.map((a) => dashRow({
+        href: `#agreement/${a.id}`,
+        main: a.companyName,
+        sub: `${a.room.name}${multiSite() && a.room.siteName ? ` · ${a.room.siteName}` : ""} · ${clockText(a.startTime)} to ${clockText(a.endTime)}`,
+        right: [a.signedDate ? null : [h("span", { class: "badge warn", text: "Not signed" }), " "],
+          h("span", { class: `badge ${a.startDate === today ? "ok" : "muted"}`, text: a.startDate === today ? "Today" : dateText(a.startDate) })]
+      })), "No room is rented in the next 30 days.", { more: "#leases/agreements" }) };
+    }
+  },
   insurance: {
     title: "Insurance to renew",
     description: "Tenants with an office whose certificate of insurance has expired, expires within 30 days, or isn't on file.",

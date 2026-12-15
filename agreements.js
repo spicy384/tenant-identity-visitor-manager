@@ -21,6 +21,8 @@ const RENTAL_TITLE = "Facilities Use Agreement";
 const TIME_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
 const MAX_HOURLY_RATE = 100000;
 const MAX_MIN_HOURS = 24;
+// Home lists the rentals of today and this many days after.
+const UPCOMING_DAYS = 30;
 
 const minutesOf = (time) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
 
@@ -146,6 +148,18 @@ function createAgreements({ db, facilities, directory, files, billing, today, no
         const order = `${a.startDate} ${a.startTime || ""}`.localeCompare(`${b.startDate} ${b.startTime || ""}`);
         return ahead(a) === 0 ? order : -order;
       });
+  }
+
+  /**
+   * Rooms rented today and in the days after, soonest first, for Home: those the caller sees,
+   * at one site if asked (the room's).
+   */
+  function upcomingRentals({ companies = null, siteId = null, days = UPCOMING_DAYS } = {}) {
+    const day = today();
+    const last = new Date(Date.parse(`${day}T00:00:00Z`) + days * 86400000).toISOString().slice(0, 10);
+    return raw.prepare(`${SELECT} WHERE a.kind = 'rental' AND a.start_date >= ? AND a.start_date <= ? ORDER BY a.start_date, a.start_time, a.id`).all(day, last)
+      .map((r) => out(r, day))
+      .filter((a) => visible(a, companies) && (!siteId || a.room.siteId === Number(siteId)));
   }
 
   /** Another company's rental of the same room at an overlapping time that day, if any. */
@@ -352,7 +366,7 @@ function createAgreements({ db, facilities, directory, files, billing, today, no
       .sort((a, b) => Number(b.shared) - Number(a.shared) || String(a.siteName).localeCompare(String(b.siteName)) || a.name.localeCompare(b.name, undefined, { numeric: true }));
   }
 
-  return { list, get, create, update, remove, logCharge, removeCharge, addDocument, getDocument, removeDocument, documentFile, rooms, statusOf };
+  return { list, upcomingRentals, get, create, update, remove, logCharge, removeCharge, addDocument, getDocument, removeDocument, documentFile, rooms, statusOf };
 }
 
-module.exports = { createAgreements, timeWords, KINDS, RENTAL_TITLE };
+module.exports = { createAgreements, timeWords, KINDS, RENTAL_TITLE, UPCOMING_DAYS };

@@ -26,7 +26,7 @@ The design and decisions are in [PLAN.md](PLAN.md).
   is in the building, who is expected today, visitors whose check-in the desk must finish, visitors to
   check, badges out past their time (each with **Return**, to take it back there), the temporary badges out
   (who has each and when it is due back, those overdue first, each with **Return** too), a quick list of tenants, offices by status with the space
-  let and the monthly rent (for those who see facilities), leases ending soon, insurance to renew, COIs expiring or expired, overdue invoices
+  let and the monthly rent (for those who see facilities), leases ending soon, room rentals coming up, insurance to renew, COIs expiring or expired, overdue invoices
   (for those who see the books), and for Security the clearance
   queue, visitor re-checks, recent debriefs and recent validations (administrators get
   all but the queue). Only modules the role can see are offered, every role starts with a
@@ -731,6 +731,9 @@ Home.
     company, room, day, times, minimum and rate stay as billed (the notes, reference and signed date
     still change), and the agreement can't be deleted. A rental with an amount and no charge
     shows **Not billed**, and the list can show only those.
+  - **On Home.** The **Room rentals coming up** panel lists the rooms rented today and in
+    the next 30 days, soonest first, with those not signed yet marked. Managers, Contracts
+    and administrators start with it; anyone who sees leases can add it.
   - **Who does what.** Anyone who sees leases sees agreements. Those who change leases
     (Managers), and Contracts, add and change them and their documents. Managers and Finance
     log a rental's charge and take it away. Each account sees the agreements of the companies
