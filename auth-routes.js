@@ -55,7 +55,7 @@ const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
  * sites: { exists(id) } to check the sites an account is limited to.
  * onSetup({ siteName }): runs once, when the first administrator is created.
  */
-function createAuth({ store, roles, sites = { exists: () => true }, audit = () => {}, entra = null, appUrl = "", onSetup = () => {}, branding = () => null } = {}) {
+function createAuth({ store, roles, sites = { exists: () => true }, audit = () => {}, entra = null, appUrl = "", onSetup = () => {}, branding = () => null, season = () => null } = {}) {
   /** Records who did what; never throws, so an audit problem cannot block sign-in. */
   function log(req, action, target, detail, username) {
     try {
@@ -470,20 +470,22 @@ function createAuth({ store, roles, sites = { exists: () => true }, audit = () =
   }
 
   router.get("/api/auth/me", (req, res) => {
-    // The app's name is shown on the sign-in page too, so it goes out before sign-in.
+    // The app's name is shown on the sign-in page too, so it goes out before sign-in, as does
+    // the seasonal look (when it shows and what is in it; nothing about anyone).
     if (!hasUsers()) {
-      return res.json({ authenticated: false, setupRequired: true, entra: { enabled: false }, branding: branding() });
+      return res.json({ authenticated: false, setupRequired: true, entra: { enabled: false }, branding: branding(), season: season() });
     }
 
     const identity = resolveIdentity(req);
     if (!identity) {
-      return res.json({ authenticated: false, setupRequired: false, entra: entraSignIn(), branding: branding() });
+      return res.json({ authenticated: false, setupRequired: false, entra: entraSignIn(), branding: branding(), season: season() });
     }
 
     return res.json({
       authenticated: true,
       setupRequired: false,
       branding: branding(),
+      season: season(),
       entra: entraSignIn(),
       user: publicUser(identity.user),
       csrfToken: identity.session ? identity.session.csrfToken : null

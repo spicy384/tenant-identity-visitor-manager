@@ -166,6 +166,13 @@ h1 { margin: 0; font-size: 2.1rem; font-weight: 650; letter-spacing: -0.02em; li
 }
 .choices.two { grid-template-columns: 1fr 1fr; max-height: none; }
 
+/* The seasonal look (Settings > Seasonal look), while <html> has data-season: the scene behind
+   the screens is drawn by /season.js. Always a day scene; the kiosk is light by design. */
+:root[data-season="christmas"] { --bg: #d4e4f4; --ink: #13263c; --muted: #3a4d64; --line: #c3d5e8; --accent: #145c37; --accent-soft: #e4f3ea; --error: #9c1c12; }
+/* The village stands at the foot of the screen; what is asked moves up to leave it room. */
+:root[data-season-village] .stage { padding-bottom: calc(var(--season-village) * 0.72); }
+:root[data-season] .btn.link { text-decoration: underline; text-underline-offset: 3px; }
+
 /* Asked for less motion: screens fade in, nothing slides or scales. */
 @media (prefers-reduced-motion: reduce) {
   .screen, body[data-go] .screen { animation: fade 0.2s ease-out; }
@@ -176,4 +183,5 @@ h1 { margin: 0; font-size: 2.1rem; font-weight: 650; letter-spacing: -0.02em; li
 /* Asked for more contrast: clearer edges. */
 @media (prefers-contrast: more) {
   :root { --line: #9ca3af; --muted: #4b5563; }
+  :root[data-season="christmas"] { --line: #6f8299; --muted: #24364b; }
 }

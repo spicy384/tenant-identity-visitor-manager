@@ -48,6 +48,7 @@ const { createClearanceRoutes } = require("./clearance-routes");
 const { createBadgeTemplates } = require("./badge-templates");
 const { createPrefs } = require("./prefs");
 const { createBranding, DEFAULT_APP_NAME } = require("./branding");
+const { createSeason } = require("./season");
 const { loadThemes } = require("./themes");
 const { createImportRoutes } = require("./import-routes");
 const { createTenantBadgeImport } = require("./tenant-badge-import");
@@ -226,6 +227,8 @@ app.use(express.static(path.join(__dirname, "public"), { index: "index.html" }))
 kioskApp.use(express.json({ limit: "64kb" }));
 kioskApp.get("/", (req, res) => res.redirect(302, "/kiosk/"));
 kioskApp.get("/icon.svg", (req, res) => res.sendFile(path.join(__dirname, "public", "icon.svg")));
+// The seasonal look's drawings, which the kiosk shares with the staff pages.
+kioskApp.get("/season.js", (req, res) => res.sendFile(path.join(__dirname, "public", "season.js")));
 kioskApp.use("/kiosk", express.static(path.join(__dirname, "public", "kiosk"), { index: "index.html" }));
 
 // --- the database and everything built on it ------------------------------------------
@@ -286,10 +289,13 @@ const leaseNotices = createLeaseNotices({ store, leases, directory, mailer, appU
 // General (branding.js).
 const brand = createBranding({ db });
 const branding = () => brand.get();
+// The seasonal look: when it shows and what is in it. Settings > Seasonal look (season.js).
+const season = createSeason({ db });
 
 const authGuard = createAuth({
   store,
   branding,
+  season: season.get,
   roles: access,
   sites: { exists: (id) => Boolean(sites.get(id)) },
   audit: (entry) => db.audit(entry),
@@ -316,7 +322,7 @@ app.use("/api/v1", createApiV1({ db, access, directory, sites, apiClients }));
 
 // The kiosk signs in as a device, not a person, so its API sits outside /api: on the
 // kiosk port when there is one, else on the main port.
-const kioskRoutes = createKioskRoutes({ db, kiosks, visitors, events, sites, clock, cookieSecure: authGuard.cookieSecure });
+const kioskRoutes = createKioskRoutes({ db, kiosks, visitors, events, sites, clock, season: season.forKiosk, cookieSecure: authGuard.cookieSecure });
 (KIOSK_PORT ? kioskApp : app).use("/kiosk/api", kioskRoutes.router);
 kioskApp.use(notFound);
 
@@ -420,6 +426,7 @@ app.get("/api/config", (req, res) => {
     siteCount: sites.count(),
     // The looks a person may pick on their Account page (themes.js); the first is the standard one.
     themes: themes.list(),
+    season: season.get(),
     // For a visitor's citizenship, and the IDs the desk checks at check-in.
     checkin: access.canReadVisitors(ctx) ? { countries: COUNTRIES, idTypes: ID_TYPES, otherId: OTHER_ID } : null
   });
@@ -1627,6 +1634,26 @@ app.get("/api/audit", admin, (req, res) => {
 /** The accounts and actions recorded, for the audit log's filters. */
 app.get("/api/audit/facets", admin, (req, res) => {
   res.json(db.auditFacets());
+});
+
+// --- Settings > Seasonal look (administrators) -----------------------------------------------------
+
+app.get("/api/settings/season", admin, (req, res) => {
+  res.json(season.get());
+});
+
+app.put("/api/settings/season", admin, (req, res) => {
+  const before = season.get();
+  const now = season.save(req.body || {});
+  const said = { when: { off: "never", dates: "in its season", on: "now, whatever the date" }, snow: { off: "no snow", light: "light snow", heavy: "heavy snow" } };
+  const onOff = (key, label) => (before[key] === now[key] ? null : `${label} ${now[key] ? "on" : "off"}`);
+  const changes = [
+    before.when === now.when ? null : `shown ${said.when[now.when]}`,
+    before.snow === now.snow ? null : said.snow[now.snow],
+    onOff("characters", "characters"), onOff("lights", "lights"), onOff("moving", "movement"), onOff("kiosks", "kiosks")
+  ].filter(Boolean);
+  if (changes.length) auditFrom(req, "settings.season", `Seasonal look: ${now.name}`, changes.join("; "));
+  res.json({ ok: true, ...now });
 });
 
 // --- Settings > Logs and retention (administrators) ------------------------------------------------

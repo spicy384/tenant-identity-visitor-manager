@@ -80,6 +80,7 @@ function showAuth(message = "", step = "login") {
   $("header-actions").hidden = true;
   $("footer").hidden = true;
   $("auth").hidden = false;
+  applySeason();
   authMessage(message);
   authStep(step);
 }
@@ -247,6 +248,9 @@ async function checkSession() {
   }
   entraInfo = me.entra || { enabled: false };
   applyBranding(me.branding);
+  state.season = me.season || null;
+  // (Signed in, once their own choice is known: startApp.)
+  if (!me.authenticated) applySeason();
   if (me.setupRequired) return showAuth("", "setup");
   if (!me.authenticated) return showAuth(entraError || "");
   await signedIn(me.user, me.csrfToken, { resumed: true });

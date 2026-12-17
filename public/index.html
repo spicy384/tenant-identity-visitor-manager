@@ -7,10 +7,13 @@
   <title>Identity and Visitor Manager</title>
   <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+  <script src="/season.js"></script>
   <script src="/js/00-theme.js"></script>
   <link rel="stylesheet" href="/styles.css" />
   <!-- Every theme, each applying only to those who chose it (themes.js on the server). -->
   <link rel="stylesheet" href="/themes.css" />
+  <!-- The seasonal look, over whichever theme, while it shows (js/31-season.js). -->
+  <link rel="stylesheet" href="/season.css" />
 </head>
 <body>
   <!-- The header and the page bar float over the page as one translucent layer (styles.css). -->
@@ -548,6 +551,7 @@
             <button type="button" data-tab="sites" class="is-active">Sites</button>
             <button type="button" data-tab="kiosks">Kiosks</button>
             <button type="button" data-tab="visits">Visits</button>
+            <button type="button" data-tab="season">Seasonal look</button>
           </div>
           <div class="settings-group"><span class="settings-group-label">Directory</span>
             <button type="button" data-tab="fields">Fields</button>
@@ -680,6 +684,7 @@
   <script src="/js/28-notices.js"></script>
   <script src="/js/29-mods.js"></script>
   <script src="/js/30-agreements.js"></script>
+  <script src="/js/31-season.js"></script>
   <script src="/js/13-app.js"></script>
 </body>
 </html>

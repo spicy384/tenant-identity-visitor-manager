@@ -258,6 +258,7 @@ function showView(name, sub = null) {
   state.section = sectionOf(name, sub) || state.section;
   for (const section of document.querySelectorAll("main > .view")) section.hidden = section.id !== `view-${name}`;
   renderSubnav();
+  applySeason();
 }
 
 /** Reads the address and shows what it names. Detail pages open over their list. */
@@ -440,6 +441,7 @@ async function startApp() {
   $("footer").hidden = false;
   state.view = null;
   route();
+  seasonWelcome();
 }
 
 checkSession();

@@ -2,7 +2,8 @@
  * Each person's own preferences, kept on the server so they follow them to any device: the
  * site they last chose in the header, which site to start at when they sign in (all, the one they
  * last chose, or a site's id), the modules on their dashboard (Home), in order, their appearance
- * (light or dark, or as the device is set) and their theme (a named look; themes.js).
+ * (light or dark, or as the device is set), their theme (a named look; themes.js), and whether
+ * they see the seasonal look when there is one (season.js; they do until they turn it off).
  *
  * A module is offered only to roles that may see what it shows; one a person can no longer
  * see (their role changed) is left out of what they get back, and refused when saved.
@@ -70,7 +71,7 @@ function createPrefs({ db, access, themes = { has: (id) => id === STANDARD_THEME
     return stored;
   }
 
-  /** { site, startSite, dashboard (the modules they see, in order), appearance, theme, available, defaults }. */
+  /** { site, startSite, dashboard (the modules they see, in order), appearance, theme, season, available, defaults }. */
   function get(user, ctx) {
     const stored = storedFor(user);
     const allowed = new Set(available(ctx));
@@ -81,10 +82,10 @@ function createPrefs({ db, access, themes = { has: (id) => id === STANDARD_THEME
     const theme = typeof stored.theme === "string" && themes.has(stored.theme) ? stored.theme : STANDARD_THEME;
     // A site they can no longer see goes back to all of theirs.
     const startSite = stored.startSite === "last" || (Number.isInteger(stored.startSite) && (!ctx.sites || ctx.sites.has(stored.startSite))) ? stored.startSite : "all";
-    return { site, startSite, dashboard, appearance, theme, available: [...allowed], defaults: defaults(ctx) };
+    return { site, startSite, dashboard, appearance, theme, season: stored.season !== false, available: [...allowed], defaults: defaults(ctx) };
   }
 
-  /** Saves what is given: site (a site id, or null for all their sites), startSite (all, last or a site id), dashboard (module ids, or null for the defaults), appearance (auto, light or dark) and theme (a theme's id). */
+  /** Saves what is given: site (a site id, or null for all their sites), startSite (all, last or a site id), dashboard (module ids, or null for the defaults), appearance (auto, light or dark), theme (a theme's id) and season (whether they see the seasonal look). */
   function save(user, ctx, patch = {}, { siteExists = () => true } = {}) {
     const next = storedFor(user);
     if (patch.site !== undefined) {
@@ -112,6 +113,10 @@ function createPrefs({ db, access, themes = { has: (id) => id === STANDARD_THEME
     if (patch.theme !== undefined) {
       if (typeof patch.theme !== "string" || !themes.has(patch.theme)) throw fail(400, "There is no such theme.");
       next.theme = patch.theme;
+    }
+    if (patch.season !== undefined) {
+      if (typeof patch.season !== "boolean") throw fail(400, "The seasonal look is on or off.");
+      next.season = patch.season;
     }
     if (patch.dashboard !== undefined) {
       if (patch.dashboard === null) delete next.dashboard;

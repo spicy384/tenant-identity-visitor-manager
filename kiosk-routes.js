@@ -40,7 +40,7 @@ function parseCookies(header) {
   return out;
 }
 
-function createKioskRoutes({ db, kiosks, visitors, events = null, sites, clock, cookieSecure = false }) {
+function createKioskRoutes({ db, kiosks, visitors, events = null, sites, clock, season = () => null, cookieSecure = false }) {
   const router = express.Router();
   const raw = db.raw;
 
@@ -111,6 +111,8 @@ function createKioskRoutes({ db, kiosks, visitors, events = null, sites, clock, 
       kiosk: { name: req.kiosk.name },
       site: { name: req.site.kioskName || req.site.name, welcome: req.site.welcome, hasLogo: req.site.hasLogo, logoVersion: req.site.logoUpdatedAt },
       idleSeconds: clock.settings().kioskIdleSeconds,
+      // The seasonal look, or null when the kiosks keep their own (season.js).
+      season: season(),
       // For a visitor's citizenship (U.S. citizen, or which country).
       countries: COUNTRIES,
       visitorTypes: VISITOR_TYPES

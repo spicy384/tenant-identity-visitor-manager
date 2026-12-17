@@ -25,6 +25,7 @@ const SUITES = [
   "notices.test.js",
   "mods.test.js",
   "themes.test.js",
+  "season.test.js",
   "frontend.test.js"
 ];
 

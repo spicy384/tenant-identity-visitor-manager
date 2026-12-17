@@ -527,9 +527,9 @@ function checkInWizard(start = {}) {
         }
         w.changed = true;
         // An expected guest marked as needing no badge: their ID was all there was to check.
-        if (!already && w.visit.checkinStage === "done" && w.visit.badgeWaivedAt) return doneStep(`${name()} is checked in. No badge necessary: they were marked so as an expected guest${w.visit.badgeWaivedBy ? ` by ${w.visit.badgeWaivedBy}` : ""}.`);
+        if (!already && w.visit.checkinStage === "done" && w.visit.badgeWaivedAt) return doneStep(`${name()} is checked in. No badge necessary: they were marked so as an expected guest${w.visit.badgeWaivedBy ? ` by ${w.visit.badgeWaivedBy}` : ""}.`, { arrived: true });
         if (w.visit.checkinStage !== "badge") return doneStep(`${name()} was checked in already.`);
-        if (!canGiveBadges()) return doneStep(`${name()} is checked in. Someone who gives badges out gives them their visitor badge.`);
+        if (!canGiveBadges()) return doneStep(`${name()} is checked in. Someone who gives badges out gives them their visitor badge.`, { arrived: true });
         return badgeStep();
       })]);
     }
@@ -550,7 +550,7 @@ function checkInWizard(start = {}) {
       const give = async (payload) => {
         const r = await api(`/api/visits/${w.visit.id}/badge`, { method: "POST", body: payload });
         w.changed = true;
-        doneStep(r.already ? `${name()} has badge ${r.badge.label}. Their check-in is done.` : `${name()} is checked in with badge ${r.badge.label}.`);
+        doneStep(r.already ? `${name()} has badge ${r.badge.label}. Their check-in is done.` : `${name()} is checked in with badge ${r.badge.label}.`, { arrived: !r.already });
       };
       const content = h("div", { class: "stack" });
       const a = plan.assigned;
@@ -654,13 +654,13 @@ function checkInWizard(start = {}) {
           if (!(await confirmDialog(`${name()} doesn't need a badge for this visit (escorted, say)?`, { title: "No badge needed", confirmLabel: "No badge needed" }))) return;
           await api(`/api/visits/${w.visit.id}/badge-not-needed`, { method: "POST" });
           w.changed = true;
-          doneStep(`${name()} is checked in, without a badge.`);
+          doneStep(`${name()} is checked in, without a badge.`, { arrived: true });
         })
       ]);
       if (!entry.hidden) setTimeout(() => number.focus(), 50);
     }
 
-    function doneStep(text) {
+    function doneStep(text, { arrived = false } = {}) {
       // Finished: no going back a step any more.
       if (w.visit) w.visit = { ...w.visit, checkinStage: "done" };
       page("badge", "Done", h("div", { class: "checkin-done" },
@@ -671,6 +671,7 @@ function checkInWizard(start = {}) {
         findStep();
       }), btn("Close", "primary", finish)]);
       stepper.querySelectorAll("li").forEach((li) => { li.className = "done"; });
+      if (arrived) seasonGift();
     }
 
     document.body.append(dlg);

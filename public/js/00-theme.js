@@ -95,6 +95,14 @@ document.addEventListener("DOMContentLoaded", showLook);
   } catch {
     // Storage blocked: follow the device, with the standard look.
   }
+  // The seasonal look, as this browser was last told of it (31-season.js keeps it, and has the
+  // last word once the server has answered).
+  try {
+    const season = JSON.parse(localStorage.getItem("ivm-season") || "null");
+    if (season && season.mine !== false && Season.inSeason(season)) document.documentElement.dataset.season = season.id;
+  } catch {
+    // Nothing kept, or nothing readable: the usual look until then.
+  }
   applyAppearance(appearance);
   applyTheme(theme);
 }

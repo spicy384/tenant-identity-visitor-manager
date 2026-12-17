@@ -1,0 +1,100 @@
+/* The seasonal look on the staff pages (js/31-season.js), while <html> has data-season. It comes
+   after the themes, so for the season its colors stand in for whichever theme was chosen.
+   Buttons are green, not red: red is for what deletes and what is overdue. */
+
+:root[data-season="christmas"][data-appearance="light"] {
+  --bg: #cfe2f4;
+  --surface: #ffffff;
+  --surface-2: #f2f7fc;
+  --surface-3: #e5eef8;
+  --border: #d3e0ee;
+  --border-strong: #a6bdd6;
+  --text: #13263c;
+  --text-muted: #40546c;
+  --primary: #145c37;
+  --primary-hover: #0d4628;
+  --primary-soft: #e4f3ea;
+  --primary-ring: rgba(20, 92, 55, 0.35);
+  --primary-fg: #ffffff;
+  --secondary-bg: #eaf1f9;
+  --secondary-hover: #dae6f3;
+  --secondary-text: #1b3149;
+}
+:root[data-season="christmas"][data-appearance="dark"] {
+  --bg: #0d1634;
+  --surface: #16213f;
+  --surface-2: #1b2848;
+  --surface-3: #233256;
+  --border: #2c3c64;
+  --border-strong: #4a5f92;
+  --text: #eaf0fb;
+  --text-muted: #a9b9d8;
+  --primary: #74d99b;
+  --primary-hover: #9ce8b9;
+  --primary-soft: #1b3840;
+  --primary-ring: rgba(116, 217, 155, 0.4);
+  --primary-fg: #08190f;
+  --danger-soft: #3a1f33;
+  --success-soft: #14343a;
+  --warn-soft: #37301f;
+  --secondary-bg: #233256;
+  --secondary-hover: #2d3f6a;
+  --secondary-text: #eaf0fb;
+}
+
+/* Something moves under the header all the time now: nearly solid, rather than blurred afresh
+   with every frame. */
+:root[data-season] .chrome { background: color-mix(in srgb, var(--surface) 94%, transparent); -webkit-backdrop-filter: none; backdrop-filter: none; }
+:root[data-season] main { padding-top: 36px; }
+:root[data-season] .split-list, :root[data-season] .settings-nav { top: calc(var(--chrome-h, 64px) + 30px); }
+:root[data-season] .split-list { max-height: calc(100vh - var(--chrome-h, 64px) - 42px); }
+/* Their words would sit straight on the sky, or on the cabin. */
+:root[data-season] .placeholder { background: var(--surface); }
+:root[data-season] .settings-nav { background: var(--surface); border-radius: var(--radius); box-shadow: 0 0 0 10px var(--surface); }
+
+:root[data-season] :is(.pager > .muted, .app-footer > *, .view > .small-text, .block-title) { width: fit-content; background: var(--surface); border-radius: 999px; padding: 3px 12px; }
+
+/* Room at the foot of the page for the village, which stands behind it. */
+:root[data-season-village] main { min-height: calc(100dvh - var(--chrome-h, 64px) - var(--season-village) - 40px); }
+:root[data-season-village] .app-footer { padding-bottom: calc(var(--season-village) - 10px); }
+
+/* Signed out: the card stands in the snow. (The app's pages are hidden then; the header is not.) */
+:root[data-season] .auth-overlay { background: transparent; }
+:root[data-season] body:has(> .auth-overlay:not([hidden])) .chrome { visibility: hidden; }
+
+/* --- what hangs on the page --- */
+.season-lights { position: absolute; left: 0; right: 0; top: 100%; height: 24px; overflow: hidden; pointer-events: none; }
+.season-lights canvas, .season-hat, .season-ledge, .season-cat, .season-cap, .season-person canvas { display: block; image-rendering: pixelated; }
+.season-hat { position: absolute; left: -8px; top: -7px; width: 28px; height: 16px; pointer-events: none; }
+:root[data-season] .app-header .brand-mark { position: relative; }
+:root[data-season] .app-footer { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 8px; }
+.season-off { font-size: inherit; min-height: 0; text-decoration: underline; }
+
+:root[data-season] .dashboard-head { margin-bottom: 8px; }
+:root[data-season] .home-search { margin-bottom: 34px; }
+:root[data-season] .dash-column { gap: 24px; }
+:root[data-season] .dash-card { position: relative; padding-top: 20px; }
+.season-cap { position: absolute; left: -1px; top: -11px; pointer-events: none; }
+/* A card that wants attention keeps its edge in sight; one being moved travels light. */
+.dash-card.needs-attention > .season-cap, .is-editing .season-cap, .is-editing .season-cat { display: none; }
+.season-cat { position: absolute; right: 26px; bottom: calc(100% - 1px); width: 72px; height: 54px; cursor: pointer; }
+.season-ledge { position: absolute; bottom: 100%; height: 64px; cursor: pointer; }
+
+/* How much of the space is let, as a candy cane. */
+:root[data-season] .occupancy-bar { height: 12px; }
+:root[data-season] .occupancy-bar span { background: repeating-linear-gradient(120deg, #cf2c3d 0 8px, #ffffff 8px 16px); background-size: 18.48px 100%; animation: season-cane 1.6s linear infinite; }
+:root[data-season-still] .occupancy-bar span { animation: none; }
+@keyframes season-cane { to { background-position: 18.48px 0; } }
+@media (prefers-reduced-motion: reduce) { :root[data-season] .occupancy-bar span { animation: none; } }
+
+/* --- Settings > Seasonal look --- */
+.season-cast { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 10px; margin-top: 14px; }
+button.season-person { flex-direction: column; justify-content: flex-end; gap: 6px; min-height: 134px; padding: 12px 6px 10px; background: var(--surface-2); border-color: var(--border); color: var(--text); font-size: 0.85rem; font-weight: 500; }
+button.season-person:hover { background: var(--surface-3); }
+.season-person canvas { width: 84px; height: 84px; }
+
+/* On paper there is no season. */
+@media print {
+  :root[data-season] main { padding-top: 0; min-height: 0; }
+  :root[data-season] .dash-card { padding-top: 14px; }
+}

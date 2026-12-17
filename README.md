@@ -63,6 +63,19 @@ The design and decisions are in [PLAN.md](PLAN.md).
   enough. The server makes each theme apply only to those who chose it, and leaves out (with
   the reason in its log) a file that styles anything outside `:root` or loads anything. The
   kiosk keeps its own look.
+- **The seasonal look.** From December 1 to January 2 the app is dressed for Christmas: snow
+  behind the page and on Home's cards, lights under the header, a village at the foot of the
+  page, and a few small pixel characters in it who answer when clicked. A present opens when a
+  visitor's check-in is finished. It comes and goes by itself, by the date where each person is.
+  **Anyone can turn it off for themselves**: "Turn off the Christmas look" at the foot of every
+  page, or Account > Appearance, kept with the account. **Settings > Seasonal look**
+  (administrators) says when it shows (in its season, now, or never), how much snow, and turns
+  the characters, the lights, the movement (for remote desktops) and the visitor kiosks on or
+  off. Its colors stand in for a theme's while it shows. It stays out of the way: it is drawn
+  behind the page, waits while a window is open, is a still picture with "reduce motion", never
+  prints, and leaves the alarm, guard report and clearance pages plain but for the colors. On
+  the kiosk the village shows at the start and the end; the screens with questions have only the
+  sky and the snow.
 - **Motion.** Buttons and rows respond the moment they are pressed; dialogs, menus and messages
   leave the way they came; the header is a translucent layer the page scrolls under. On a
   phone, dialogs are sheets from the bottom: drag the top down (or flick it) to put one away.
@@ -1424,7 +1437,7 @@ is imported. Columns for fields the importer can't change are skipped and listed
 npm test
 ```
 
-Twenty-one suites: the encrypted database (nothing readable on disk, wrong key refused, rekey),
+Twenty-four suites: the encrypted database (nothing readable on disk, wrong key refused, rekey),
 field access and site limits (the most important), visitors (name matching, end of day across
 time zones and daylight-saving changes, retention, merging), Entra sign-in against a fake
 Microsoft, the HTTP API end to end, the kiosk and visitor routes end to end, the API for other
@@ -1436,8 +1449,9 @@ database in test/fixtures, made by make-access-fixture.ps1), merging and bulk ch
 (floors and plans, offices, overlapping dates refused, which rate wins, who may see and change them), accounts with several roles, and Security's mail (alarm notices and guard report PDFs made
 up in the real ones' shapes, the .msg and .eml files they come in, unread until opened, by site,
 and the mailbox check against a stand-in for Microsoft Graph), lease notices (a lease's notice date, the mail the app sends against a stand-in
-for Microsoft Graph, the two emails going once each for a term and stopping when notice is recorded, the Contracts role), MODs (the section templates, what a draft says against its lease, the rent before and after for each way of pricing a room, its number, its review by Operations, Contracts and Finance, a change during review clearing the others' approvals, sending it back, Finance's review turned off and on, its PDF and the document template with a logo, the signed copies, applying it to its lease and the rent by date that follows, who may do what), and themes (a theme file applies only to those who chose it, one that
-styles anything else is left out, and each person's choice is kept beside light or dark). Equipment Checkout's own tests run its directory mode against this app.
+for Microsoft Graph, the two emails going once each for a term and stopping when notice is recorded, the Contracts role), MODs (the section templates, what a draft says against its lease, the rent before and after for each way of pricing a room, its number, its review by Operations, Contracts and Finance, a change during review clearing the others' approvals, sending it back, Finance's review turned off and on, its PDF and the document template with a logo, the signed copies, applying it to its lease and the rent by date that follows, who may do what), themes (a theme file applies only to those who chose it, one that
+styles anything else is left out, and each person's choice is kept beside light or dark), and the
+seasonal look (its days, who may change it, each person's own switch, and the kiosk's). Equipment Checkout's own tests run its directory mode against this app.
 
 ## Not yet tried
 

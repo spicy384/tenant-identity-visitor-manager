@@ -30,7 +30,8 @@ async function renderAccount() {
       h("p", { class: "muted", text: `Light or dark, or as this device is set. The button with the moon or sun in the header switches too.${themes.length > 1 ? " A theme is a look of its own, in light and in dark." : ""} Kept with your account, so it follows you.` }),
       h("div", { class: "form-grid" },
         h("label", { class: "half" }, h("span", { text: "Show" }), appearance),
-        themes.length > 1 ? h("label", { class: "half" }, h("span", { text: "Theme" }), theme, themeAbout) : null)),
+        themes.length > 1 ? h("label", { class: "half" }, h("span", { text: "Theme" }), theme, themeAbout) : null),
+      seasonChoice()),
     startSitePanel());
 
   if (me.provider === "local") {

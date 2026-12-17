@@ -82,6 +82,7 @@ function show(id) {
   const by = current ? (SCREEN_ORDER[id] ?? 0) - (SCREEN_ORDER[current.id] ?? 0) : 0;
   document.body.dataset.go = id === "welcome" || !by ? "fade" : by > 0 ? "on" : "back";
   for (const s of document.querySelectorAll(".screen")) s.hidden = s.id !== id;
+  applySeason();
   clearTimeout(k.doneTimer);
   armIdle();
   const first = document.querySelector(`#${id} input:not([hidden])`);
@@ -118,6 +119,7 @@ for (const evt of ["pointerdown", "keydown", "input"]) document.addEventListener
 
 function showPair() {
   for (const s of document.querySelectorAll(".screen")) s.hidden = s.id !== "pair";
+  applySeason();
   setTimeout(() => $("pair-code").focus(), 60);
 }
 
@@ -161,6 +163,51 @@ async function loadConfig(force = false) {
     logo.hidden = true;
   }
   document.title = `${site.name}: visitor check-in`;
+  applySeason();
+}
+
+// --- the seasonal look --------------------------------------------------------------------------
+//
+// Settings > Seasonal look (Christmas, December 1 to January 2). The scene is drawn behind the
+// screens by /season.js. The village shows where there is little to do; the screens with
+// questions keep the sky and the snow, so nothing walks about behind what is being typed.
+
+const SEASON_VILLAGE = ["welcome", "confirm", "out-confirm", "done", "reception"];
+let scene = null;
+let sceneIs = "";
+
+function applySeason() {
+  // Only decoration: whatever goes wrong with it, checking in goes on.
+  try {
+    const s = k.config?.season;
+    const screen = [...document.querySelectorAll(".screen")].find((x) => !x.hidden);
+    const on = Boolean(screen) && screen.id !== "pair" && Season.inSeason(s);
+    if (on) document.documentElement.dataset.season = s.id;
+    else delete document.documentElement.dataset.season;
+    if (!on) {
+      scene?.hide();
+      sceneIs = "";
+      return;
+    }
+    scene = scene || Season.createScene({
+      kiosk: true,
+      open: "html, body, .stage, .screen, .brand",
+      words: ".screen:not([hidden]) :is(h1, .lead, .muted, .error, .picker-label, .btn.link)"
+    });
+    const next = { ...s, night: false, village: SEASON_VILLAGE.includes(screen.id) };
+    if (JSON.stringify(next) === sceneIs) return;
+    sceneIs = JSON.stringify(next);
+    scene.show(next);
+  } catch (error) {
+    console.error(error);
+  }
+}
+
+/** Checked in: a present opens and Santa says so. Checked out: they hop. */
+function celebrate(arriving) {
+  if (!scene?.showing) return;
+  if (arriving) scene.gift();
+  scene.hop(arriving ? "HO HO HO!" : null);
 }
 
 /** Back to the start, with everything typed forgotten (and, after an upgrade, the new version loaded). */
@@ -523,6 +570,7 @@ async function checkIn(body, link, button = null) {
         ? `Please show your photo ID to the front desk${host ? `, and they'll let ${host} know you're here` : ""}.`
         : `Please show your photo ID to the front desk, and they'll give you your visitor badge${host ? ` and let ${host} know you're here` : ""}.`
     );
+    if (!result.already) celebrate(true);
   } catch (error) {
     if (error.status === 401) return;
     if (error.status === 409) {
@@ -549,6 +597,7 @@ $("out-yes").addEventListener("click", async () => {
   try {
     const result = await api("/checkout", { ref: k.outMatch.ref });
     showDone(`Goodbye, ${result.firstName}`, "You're checked out. Thanks for visiting.");
+    celebrate(false);
   } catch (error) {
     if (error.status !== 401) showReception("Something went wrong", error.message);
   } finally {
