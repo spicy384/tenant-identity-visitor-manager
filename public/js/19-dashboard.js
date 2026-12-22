@@ -88,7 +88,7 @@ const DASHBOARD_MODULES = {
     href: "#expected",
     async load() {
       const { events } = await api(`/api/events?${siteParams({ date: localToday() })}`);
-      const guests = events.flatMap((e) => e.guests.map((g) => ({ ...g, event: e })));
+      const guests = events.flatMap((e) => eventGuests(e).map((g) => ({ ...g, event: e })));
       const order = { expected: 0, here: 1, left: 2 };
       guests.sort((a, b) => order[a.status] - order[b.status] || String(a.event.startTime || "").localeCompare(String(b.event.startTime || "")));
       const waiting = guests.filter((g) => g.status === "expected").length;
@@ -108,6 +108,13 @@ const DASHBOARD_MODULES = {
       };
       return { count: waiting, body: dashList(guests.map((g) => {
         const sub = [g.event.startTime, g.event.title, g.event.companyName].filter(Boolean).join(" · ");
+        // Someone in the directory, where even they need a visitor badge: given one, not checked in.
+        if (g.personId) {
+          const open = canReadDirectory() ? () => { location.hash = guestHref(g); } : null;
+          const give = async (e) => { e.stopPropagation(); if (await giveEventBadge(g.event, g)) loadDashboard(); };
+          return dashRow({ onclick: open, main: `${g.firstName} ${g.lastName}`, sub: `${sub} · In People`,
+            right: g.status === "expected" && canGiveBadges() && canEditVisitors() ? h("button", { type: "button", class: "primary small", text: "Give badge", onclick: give }) : status(g) });
+        }
         // A row with a button can't be a link: the rest of the row opens the visitor.
         if (g.status === "expected" && canEditVisitors()) {
           return dashRow({ onclick: () => { location.hash = `#visitor/${g.visitorId}`; }, main: `${g.firstName} ${g.lastName}`, sub,

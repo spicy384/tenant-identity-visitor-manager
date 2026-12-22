@@ -305,6 +305,76 @@ async function main() {
   const after = await walks();
   check("remove: from the later dates, keeping today's", r.status === 200 && after.length === 3 && after[0].guests.some((g) => g.visitorId === graceId) && after.slice(1).every((e) => !e.guests.some((g) => g.visitorId === graceId)));
   check("remove: in the audit log, saying she came", (await admin.get("/api/audit?action=event.guest_remove")).data.entries.some((e) => e.target === "Daily walk-through" && /the dates after .+ \(came on it\)/.test(e.detail)));
+
+  await peopleAtEvents({ admin, desk, site, day, soon, graceId });
+}
+
+/** An event held where even people in the directory need a visitor badge. */
+async function peopleAtEvents({ admin, desk, site, day, soon, graceId }) {
+  let r;
+  const contoso = (await admin.post("/api/companies", { name: "Contoso Legal", sites: [{ siteId: site.id }] })).data.company;
+  const mia = (await admin.post("/api/people", { firstName: "Mia", lastName: "Torres", companyId: contoso.id })).data.person;
+  const raj = (await admin.post("/api/people", { firstName: "Raj", lastName: "Mehta", companyId: contoso.id })).data.person;
+  const mk = async (number, more = {}) => (await admin.post("/api/badges", { number, type: "visitor", ...more })).data.badge;
+  const [c1, c2, miaOwn] = [await mk("C-901"), await mk("C-902"), await mk("C-903", { type: "tenant" })];
+  check("people: Mia has her own badge", (await admin.post(`/api/badges/${miaOwn.id}/assign`, { kind: "person", holderId: mia.id })).status === 200);
+  const plain = (await desk.post("/api/events", { siteId: site.id, title: "Visitors only", date: day })).data.event;
+  check("people: an event is for visitors only unless said", plain.includePeople === false && (await desk.post(`/api/events/${plain.id}/people`, { personId: mia.id })).status === 409);
+  const conf = (await desk.post("/api/events", { siteId: site.id, title: "Conference", date: day, includePeople: true, repeat: { freq: "daily", until: soon(2) } })).data.event;
+  const confs = async () => (await desk.get(`/api/events?from=${day}&to=${soon(2)}`)).data.events.filter((e) => e.seriesId === conf.id);
+  const before = (await desk.get("/api/visits/summary")).data.expected;
+  r = await desk.post(`/api/events/${conf.id}/people`, { personId: mia.id, scope: "following" });
+  const entry = r.data.event?.people?.[0];
+  check("people: added to every date", conf.includePeople === true && r.status === 200 && (await confs()).length === 3 && (await confs()).every((e) => e.people.length === 1 && e.guests.length === 0), JSON.stringify(r.data));
+  check("people: shown as expected, with their company", entry?.personId === mia.id && entry.status === "expected" && entry.companyName === "Contoso Legal");
+  check("people: counted as expected today", (await desk.get("/api/visits/summary")).data.expected === before + 1);
+  await desk.post(`/api/events/${conf.id}/people`, { personId: raj.id });
+  check("people: added to one date alone", (await confs()).map((e) => e.people.length).join() === "2,1,1");
+  await desk.post(`/api/events/${conf.id}/people`, { personId: raj.id });
+  check("people: adding twice changes nothing", (await confs())[0].people.length === 2);
+  const at = (p, e = conf) => `/api/events/${e.id}/people/${p.id}`;
+  r = await desk.get(`${at(mia)}/badge-options`);
+  check("people: offered the free visitor badges, not tenant ones", r.data.available.some((b) => b.label === c1.label) && !r.data.available.some((b) => b.id === miaOwn.id) && r.data.holding === null, JSON.stringify(r.data).slice(0, 300));
+  check("people: a badge picked ahead", (await desk.put(`${at(mia)}/badge`, { badgeId: c1.id })).data.event?.people.find((p) => p.personId === mia.id)?.badge?.id === c1.id);
+  check("people: not picked for a second person that day", (await desk.put(`${at(raj)}/badge`, { badgeId: c1.id })).status === 409 && !(await desk.get(`${at(raj)}/badge-options`)).data.available.some((b) => b.id === c1.id));
+  check("people: nor for a visitor there that day", (await desk.post(`/api/events/${plain.id}/guests`, { visitorId: graceId })).status === 200 && (await desk.put(`/api/events/${plain.id}/guests/${graceId}/badge`, { badgeId: c1.id })).status === 409);
+  check("people: a tenant badge can't be picked or given", (await desk.put(`${at(raj)}/badge`, { badgeId: miaOwn.id })).status === 400 && (await desk.post(`${at(raj)}/give-badge`, { badgeId: miaOwn.id })).status === 400);
+  const tomorrow = (await confs())[1];
+  check("people: a badge is given only on the day", (await desk.post(`${at(mia, tomorrow)}/give-badge`, { badgeId: c1.id })).status === 409);
+  r = await desk.post(`${at(mia)}/give-badge`, { badgeId: c1.id });
+  const lent = r.data.badge?.holder;
+  check("people: given it, lent for the day, not in place of their own", r.status === 200 && lent?.kind === "person" && lent.temporary === true && lent.replacesNumber === null && lent.dueAt > Date.now() && lent.dueAt <= Date.now() + 86400000, JSON.stringify(r.data).slice(0, 400));
+  check("people: shown as having it", (await confs())[0].people.find((p) => p.personId === mia.id).status === "here" && (await confs())[1].people[0].status === "expected");
+  check("people: no visit is logged for them", !(await admin.get("/api/visits?q=Torres")).data.visits?.length);
+  check("people: not given a second", (await desk.post(`${at(mia)}/give-badge`, { badgeId: c2.id })).status === 409);
+  check("people: their badge can be picked for a later date, being due back", (await desk.get(`${at(mia, tomorrow)}/badge-options`)).data.available.some((b) => b.id === c1.id && b.outNow));
+  check("people: having come, not taken off that date", (await desk.del(`${at(mia)}?scope=one`)).status === 409);
+  check("people: taken off the later ones", (await desk.del(`${at(mia)}?scope=following`)).status === 200 && (await confs()).map((e) => e.people.length).join() === "2,0,0");
+  // A badge lent to them already, from their own page, can serve.
+  await admin.post(`/api/badges/${c2.id}/assign`, { kind: "person", holderId: raj.id });
+  r = await desk.get(`${at(raj)}/badge-options`);
+  check("people: a visitor badge they have already is offered as theirs", r.data.holding?.id === c2.id);
+  r = await desk.post(`${at(raj)}/give-badge`, { badgeId: c2.id });
+  check("people: and noted, not given again", r.data.already === true && r.data.event.people.find((p) => p.personId === raj.id).status === "here");
+  await desk.post(`/api/badges/${c1.id}/return`);
+  const back = (await confs())[0].people.find((p) => p.personId === mia.id);
+  check("people: left once the badge is back, and may have one again", back.status === "left" && back.mayReturn === true && (await desk.post(`${at(mia)}/give-badge`, { badgeId: c1.id })).status === 200);
+  // Who had the badge, and when, stays on record: with the badge, with the person, and in the temporary badges' log.
+  const history = (await desk.get(`/api/badges/${c1.id}`)).data;
+  const ofBadge = (history.history || history.badge?.history || []).filter((a) => /Mia Torres/.test(a.holderName || a.holder?.name || ""));
+  check("people: the badge's history names them, each time, with when it came back", ofBadge.length === 2 && ofBadge.filter((a) => a.returnedAt).length === 1 && ofBadge.every((a) => a.assignedAt && a.assignedBy) && ofBadge.every((a) => a.eventTitle === "Conference"), JSON.stringify(history).slice(0, 700));
+  const theirs = (await desk.get(`/api/badge-holders/person/${mia.id}`)).data;
+  check("people: their own record lists it as out now and in the past", theirs.current.some((a) => a.badgeId === c1.id && a.temporary && a.eventTitle === "Conference") && (theirs.history || theirs.past || []).some((a) => a.badgeId === c1.id && a.returnedAt), JSON.stringify(theirs).slice(0, 700));
+  const lentLog = (await desk.get("/api/badges/temporary-log?q=Torres")).data;
+  check("people: the temporary badges' log lists both times", (lentLog.entries || lentLog.log || []).filter((x) => x.badgeId === c1.id || x.badgeLabel === c1.label).length === 2, JSON.stringify(lentLog).slice(0, 500));
+  check("people: turned off, those on the list stay and no one is added", (await desk.put(`/api/events/${conf.id}`, { includePeople: false })).data.event.people.length === 2 && (await desk.post(`/api/events/${conf.id}/people`, { personId: raj.id })).status === 409);
+  check("people: another edit leaves the choice as it was", (await desk.put(`/api/events/${tomorrow.id}`, { notes: "Bring a laptop" })).data.event.includePeople === true);
+  await admin.put(`/api/people/${raj.id}`, { active: false });
+  check("people: someone inactive isn't added", (await desk.post(`/api/events/${tomorrow.id}/people`, { personId: raj.id })).status === 409);
+  await desk.del(`/api/events/${conf.id}?scope=one`);
+  check("people: with the event deleted, the badge's history still says who had it and for what", (await desk.get(`/api/badges/${c1.id}`)).data.history.filter((a) => a.holderName === "Mia Torres" && a.eventTitle === "Conference").length === 2);
+  const log = (await admin.get("/api/audit?limit=200")).data.entries;
+  check("people: in the audit log", log.some((e) => e.action === "event.guest_add" && /Mia Torres \(in People\)/.test(e.detail)) && log.some((e) => e.action === "badge.assign" && /for Conference; lent for the day/.test(e.detail)));
 }
 
 main()

@@ -485,6 +485,18 @@ function createDirectory({ db, fields }) {
     return row ? personRecords([row])[0] : null;
   }
 
+  /**
+   * The people the caller may see, for comparing with visitors (duplicates.js): just who they are
+   * and how to reach them. Active ones, or with `includeInactive` everyone.
+   */
+  function forMatching({ sites = null, includeInactive = false } = {}) {
+    const scope = personScope(sites, null);
+    const where = [...scope.where, ...(includeInactive ? [] : ["p.active = 1 AND c.active = 1"])];
+    return raw.prepare(`SELECT p.id, p.first_name AS firstName, p.last_name AS lastName, p.preferred_name AS preferredName, p.job_title AS jobTitle, p.email, p.work_phone AS workPhone, p.mobile,
+      p.active, c.name AS companyName FROM people p JOIN companies c ON c.id = p.company_id${where.length ? ` WHERE ${where.join(" AND ")}` : ""}`).all(...scope.params)
+      .map((p) => ({ ...p, active: Boolean(p.active) }));
+  }
+
   function cleanPerson(input, existing, callerSites) {
     const out = {};
     for (const [key, label] of [["firstName", "First name"], ["lastName", "Last name"]]) {
@@ -630,6 +642,7 @@ function createDirectory({ db, fields }) {
     removeContact,
     listPeople,
     getPerson,
+    forMatching,
     createPerson,
     updatePerson,
     deletePerson,

@@ -218,6 +218,29 @@ The design and decisions are in [PLAN.md](PLAN.md).
   check": staff confirm them, correct them, or merge them into an existing visitor (a clearance
   only the merged-away record had moves across only when Security merges). A visitor
   can be blocked: the kiosk then sends them to reception, and the desk needs a manager's say-so.
+- **Duplicates** (Visitors > Duplicates, or **Find duplicates** on the Visitors and People
+  pages): visitors who look like someone active in People, the likeliest first, with why: the
+  same email or phone, the same name or one like it (a nickname, a shortened name, a typo), the
+  same company. A phone or email that several people have counts only beside a like name.
+  **Merge** keeps the person and offers to add what only the visitor's record has (phone, email,
+  notes); **Different people** stops the two being offered, and can be undone. For accounts that
+  change both visitors and the directory: managers and administrators, and custom roles with
+  both. Each compares only the records at its sites and the fields its role sees.
+- **Moving a visitor to People** (**More > Move to People** in their window, same accounts):
+  someone who starts working here becomes a person, with a form filled in from their visitor
+  record, and can then be given a tenant or personnel badge. If they look like someone in People
+  already, active or not, merging is offered first. Either way:
+  - The visitor's record isn't deleted. It keeps their visits, in the visit log as before, and
+    they show on the person's page too. But it is a visitor no more: not in the Visitors list,
+    not found at a kiosk, and not to be checked in, given a badge or expected at an event.
+  - Badges reserved for them are released, and they come off the guest lists of events to come.
+  - A clearance goes with them only when someone with the Security role moves them, only while
+    their validation counts, and never over what Security decided about the person. Otherwise it
+    isn't carried over and Security is asked to validate the person. A validation request
+    already waiting follows them, with its digits still held in memory only.
+  - It is refused for a blocked visitor, one checked in, and one who still has a badge.
+  - **Put back in Visitors** (in the old record's window) undoes it; the person stays in People.
+    Deleting the person puts it back too. The badges, events and clearance don't come back.
 - **Notes.** A visitor's dialog shows their notes (or None), with **Add notes** or **Edit
   notes** for those who may change visitors and the notes field (field access grid).
 - **Checking in at the desk** (Check in a visitor, on Home and In the building; Check in
@@ -988,6 +1011,21 @@ they choose that company, the event's other points of contact go on their visit 
 in, at the kiosk or the desk, marks them arrived. The navigation counts guests expected
 today who haven't arrived.
 
+**Include People, not just Visitors** (a tick box on the event form, off unless ticked) is for an
+event in a space with its own badges, where even people in the directory need a visitor badge.
+Add guest then finds both Visitors and People, each marked, and a name typed under Someone new
+is looked up in both. People on the list don't check in and have no visit in the log. Instead,
+on the day, **Give badge** (there or on Home's Expected today card) lends them a visitor badge
+until the end of that day: the one picked for them in the Badge column, or another. If they
+have a visitor badge on loan already, it is offered as the one they're using. The list shows
+when the badge was given and when it came back (**Take back badge**), and it is among the
+temporary badges until then, not as standing in for a badge they forgot. Who had which badge,
+from when to when, given and taken back by whom, stays in the badge's history, on the person's
+own page and in the temporary badges' log, with the event it was for. Finding people needs
+an account that sees the directory; giving badges, one that gives them out. On a repeating
+event the choice can be made for one date, or that and the later ones. Unticking it later
+stops more people being added; those on the list stay.
+
 A guest coming twice in a day: someone who leaves before a later event of that day begins shows
 as expected at it again, with **Check in**, on Expected and on Home, and the kiosk and the
 count expect them again. Someone who leaves an event that is still on (its end time not
@@ -1437,7 +1475,7 @@ is imported. Columns for fields the importer can't change are skipped and listed
 npm test
 ```
 
-Twenty-four suites: the encrypted database (nothing readable on disk, wrong key refused, rekey),
+Twenty-five suites: the encrypted database (nothing readable on disk, wrong key refused, rekey),
 field access and site limits (the most important), visitors (name matching, end of day across
 time zones and daylight-saving changes, retention, merging), Entra sign-in against a fake
 Microsoft, the HTTP API end to end, the kiosk and visitor routes end to end, the API for other
@@ -1445,7 +1483,7 @@ systems, badges, clearances and visitor events (rules and routes), and clearance
 sees the queue, and that the SSN digits never reach the database, the audit trail or the
 log, and are wiped on time), and badge images (that roles without clearance levels never
 receive a level name, pick levels by image, and are shown the right badge), importing from Access and CSV (against a small Access
-database in test/fixtures, made by make-access-fixture.ps1), merging and bulk changes (custom badge fields too), and facilities
+database in test/fixtures, made by make-access-fixture.ps1), merging and bulk changes (custom badge fields too), visitors who are or become people (which are offered as duplicates, what moving them carries over and ends, that a moved visitor is one nowhere, putting them back, who may), and facilities
 (floors and plans, offices, overlapping dates refused, which rate wins, who may see and change them), accounts with several roles, and Security's mail (alarm notices and guard report PDFs made
 up in the real ones' shapes, the .msg and .eml files they come in, unread until opened, by site,
 and the mailbox check against a stand-in for Microsoft Graph), lease notices (a lease's notice date, the mail the app sends against a stand-in

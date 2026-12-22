@@ -37,7 +37,7 @@ function parseTime(value, name) {
   throw fail(400, `"${name}" must be a date (YYYY-MM-DD).`);
 }
 
-function createVisitorRoutes({ access, visitors, directory, kiosks, clock, admin, auditFrom, publicFields, kioskAddress = () => null, kioskPort = null, badges = null, events = null, clearance = null, transaction = (fn) => fn() }) {
+function createVisitorRoutes({ access, visitors, directory, kiosks, clock, admin, auditFrom, publicFields, kioskAddress = () => null, kioskPort = null, badges = null, events = null, clearance = null, duplicates = null, transaction = (fn) => fn() }) {
   const router = express.Router();
 
   const readVisitors = (req, res, next) => (access.canReadVisitors(req.ctx) ? next() : res.status(403).json({ error: "This account can't see visitors." }));
@@ -99,7 +99,26 @@ function createVisitorRoutes({ access, visitors, directory, kiosks, clock, admin
     if (!record) throw fail(404, "No such visitor.");
     const list = access.fieldsFor(req.ctx, "visitor", { recordId: record.id });
     const history = visitors.listVisits({ visitorId: record.id, sites: req.ctx.sites, limit: 50 });
-    res.json({ visitor: visitorOut(req.ctx, record, list), fields: publicFields(list), visits: visitsOut(req.ctx, history.visits), visitCount: history.total });
+    // In People now (duplicates.js): since when, by whom, and who they are there for those who may open that.
+    const person = record.personId && access.canReadDirectory(req.ctx) ? directory.getPerson(record.personId, { sites: req.ctx.sites }) : null;
+    const moved = record.personId ? { at: record.movedAt, by: record.movedBy, person: person && { id: person.id, name: fullName(person), companyName: person.companyName } } : undefined;
+    res.json({ visitor: visitorOut(req.ctx, record, list), moved, fields: publicFields(list), visits: visitsOut(req.ctx, history.visits), visitCount: history.total });
+  });
+
+  /**
+   * The visits of someone in the directory from when they were a visitor, for those who see both:
+   * the visitor records that are them now, and those records' latest visits.
+   */
+  router.get("/api/people/:id/visits", readVisitors, (req, res) => {
+    const id = positiveInt(req.params.id);
+    if (!access.canReadDirectory(req.ctx) || !id || !directory.getPerson(id, { sites: req.ctx.sites })) throw fail(404, "No such person.");
+    const records = duplicates ? duplicates.recordsOf(id, { sites: req.ctx.sites }) : [];
+    const histories = records.map((r) => visitors.listVisits({ visitorId: r.id, sites: req.ctx.sites, limit: 50 }));
+    res.json({
+      records: records.map((r) => ({ id: r.id, name: fullName(r), movedAt: r.movedAt, movedBy: r.movedBy })),
+      visits: visitsOut(req.ctx, histories.flatMap((h) => h.visits).sort((a, b) => b.checkedInAt - a.checkedInAt).slice(0, 50)),
+      visitCount: histories.reduce((n, h) => n + h.total, 0)
+    });
   });
 
   router.post("/api/visitors", editVisitors, (req, res) => {

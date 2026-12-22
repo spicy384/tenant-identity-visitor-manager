@@ -295,10 +295,10 @@ function reservedBadgeSection(visitor, holders, refresh) {
 }
 
 /** The visitor's notes, shown even when there are none, and changed in place by those who may. */
-function visitorNotesSection(visitor, refresh) {
+function visitorNotesSection(visitor, refresh, editable = canEditVisitors()) {
   const field = visitorField("notes");
   if (!field) return null;
-  const may = field.access === "edit" && canEditVisitors();
+  const may = field.access === "edit" && editable;
   const edit = async () => {
     const saved = await formDialog({
       title: `Notes on ${visitorName(visitor)}`,
@@ -322,11 +322,12 @@ async function openVisitor(id, onChange = () => {}) {
     toast(error.message, "error");
     return;
   }
-  const { visitor, fields, visits, visitCount } = data;
-  const editable = canEditVisitors();
+  const { visitor, fields, visits, visitCount, moved } = data;
+  // In People now (32-duplicates.js): only what they left behind, to read.
+  const editable = canEditVisitors() && !moved;
   // The badges they have now and those kept for them, for those who see badges: shown large at the top.
   let holders = null;
-  if (canReadBadges()) {
+  if (canReadBadges() && !moved) {
     try {
       holders = await api(`/api/badge-holders/visitor/${visitor.id}`);
     } catch {
@@ -352,23 +353,26 @@ async function openVisitor(id, onChange = () => {}) {
   // have. Further down, the list of what is kept for them, where one is reserved or released.
   const redraw = () => dlgRef?.finish("refresh");
   const body = h("div", { class: "detail" },
+    moved ? movedBanner(visitor, moved, () => dlgRef?.finish("person")) : null,
     h("p", {}, visitorBadges({ ...visitor, clearanceStatus: undefined }), visitor.source === "kiosk" && visitor.verified === false ? h("span", { class: "muted small-text", text: " Registered themselves at a kiosk. Check the details, merge them with an existing visitor, or mark them checked." }) : null),
     holders ? visitorBadgeCallouts(visitor, holders, redraw) : null,
     recordFacts(fields, visitor, ["firstName", "lastName", "companies", "verified", "blocked", "notes", ...CLEARANCE_KEYS]),
-    visitorNotesSection(visitor, () => dlgRef?.finish("refresh")),
-    clearanceSection("visitor", visitor, () => dlgRef?.finish("refresh")),
+    visitorNotesSection(visitor, () => dlgRef?.finish("refresh"), editable),
+    moved ? null : clearanceSection("visitor", visitor, () => dlgRef?.finish("refresh")),
     linksBlock,
-    reservedBadgeSection(visitor, holders, redraw),
-    badgeSection("visitor", visitor.id, { onChange: redraw, showCurrent: !holders?.current.length }),
+    moved ? null : reservedBadgeSection(visitor, holders, redraw),
+    moved ? null : badgeSection("visitor", visitor.id, { onChange: redraw, showCurrent: !holders?.current.length }),
     visitsBlock);
   // Their visits not yet ended (one, unless they're at two sites at once).
   const here = visits.filter((v) => !v.checkedOutAt);
   // Checking them in (or out) is the main button; Merge, Block and Delete wait under More.
   const actions = [];
   if (editable) {
-    actions.push({ label: "Merge…", value: "merge", more: true });
+    if (canMergePeople()) actions.push({ label: "Move to People…", value: "to-person", more: true });
+    actions.push({ label: "Merge with another visitor…", value: "merge", more: true });
     actions.push({ label: visitor.blocked ? "Unblock" : "Block", value: "block", more: true });
   }
+  if (moved && canMergePeople()) actions.push({ label: "Put back in Visitors…", value: "separate", more: true });
   if (isAdmin()) actions.push({ label: "Delete", kind: "danger", value: "delete", more: true });
   actions.push({ label: "Close", kind: editable ? "secondary" : "primary", value: null });
   if (editable) {
@@ -391,6 +395,17 @@ async function openVisitor(id, onChange = () => {}) {
       toast(result === "verify" ? "Marked as checked." : visitor.blocked ? "Unblocked." : "Blocked.");
       onChange();
       refreshCounts();
+      return again();
+    }
+    if (result === "person") { location.hash = `#person/${moved.person.id}`; return; }
+    if (result === "to-person") {
+      const personId = await moveToPeople(visitor);
+      if (!personId) return again();
+      onChange();
+      return goToPerson(personId);
+    }
+    if (result === "separate") {
+      if (await separateVisitor(visitor, moved.person)) onChange();
       return again();
     }
     if (result === "merge") {

@@ -394,6 +394,16 @@ CREATE TABLE IF NOT EXISTS visitor_reserved_badges (
 );
 CREATE INDEX IF NOT EXISTS visitor_reserved_badges_badge ON visitor_reserved_badges(badge_id);
 
+-- A visitor and a person in the directory who look alike, and staff said are different people
+-- (duplicates.js): not offered as duplicates again.
+CREATE TABLE IF NOT EXISTS not_duplicates (
+  visitor_id INTEGER NOT NULL REFERENCES visitors(id) ON DELETE CASCADE,
+  person_id INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+  said_by TEXT,
+  said_at INTEGER NOT NULL,
+  PRIMARY KEY (visitor_id, person_id)
+);
+
 CREATE TABLE IF NOT EXISTS event_guests (
   event_id INTEGER NOT NULL REFERENCES visitor_events(id) ON DELETE CASCADE,
   visitor_id INTEGER NOT NULL REFERENCES visitors(id) ON DELETE CASCADE,
@@ -402,6 +412,20 @@ CREATE TABLE IF NOT EXISTS event_guests (
   PRIMARY KEY (event_id, visitor_id)
 );
 CREATE INDEX IF NOT EXISTS event_guests_visitor ON event_guests(visitor_id);
+
+-- People in the directory on an event's list (visitor_events.include_people): where it is, even
+-- they need a visitor badge. badge_id is the one picked ahead; assignment_id the badge lent to
+-- them for it, which says whether they've come (it isn't a visit).
+CREATE TABLE IF NOT EXISTS event_people (
+  event_id INTEGER NOT NULL REFERENCES visitor_events(id) ON DELETE CASCADE,
+  person_id INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+  badge_id INTEGER REFERENCES badges(id) ON DELETE SET NULL,
+  assignment_id INTEGER REFERENCES badge_assignments(id) ON DELETE SET NULL,
+  added_by TEXT,
+  added_at INTEGER NOT NULL,
+  PRIMARY KEY (event_id, person_id)
+);
+CREATE INDEX IF NOT EXISTS event_people_person ON event_people(person_id);
 
 -- An event's points of contact, in the order given. The first is also visitor_events.host_id.
 CREATE TABLE IF NOT EXISTS event_contacts (
@@ -981,12 +1005,16 @@ const ADDED_COLUMNS = [
   // Repeating visitor events: each date is an event of its own, sharing the first one's id.
   ["visitor_events", "series_id", "INTEGER"],
   ["visitor_events", "series_rule", "TEXT"],
+  // Held where even people in the directory need a visitor badge: they can be on its list too (event_people).
+  ["visitor_events", "include_people", "INTEGER NOT NULL DEFAULT 0"],
   // A room let for a fixed amount a month rather than by the square foot.
   ["offices", "monthly_rent", "REAL"],
   // Finance: a role area, and the lease each office assignment belongs to.
   ["roles", "finance", "TEXT NOT NULL DEFAULT 'none'"],
   ["office_assignments", "lease_id", "INTEGER REFERENCES leases(id) ON DELETE CASCADE"],
   ["badge_assignments", "temporary", "INTEGER NOT NULL DEFAULT 0"],
+  // The event a badge was lent to someone in the directory for, by name: kept if the event is deleted.
+  ["badge_assignments", "event_title", "TEXT"],
   ["badge_assignments", "replaces_badge_id", "INTEGER REFERENCES badges(id) ON DELETE SET NULL"],
   ["badge_assignments", "due_at", "INTEGER"],
   // Clearance validation by the Security role.
@@ -1056,6 +1084,12 @@ const ADDED_COLUMNS = [
   ["visits", "id_verified_by", "TEXT"],
   // What an "Other government ID" was, as the desk wrote it.
   ["visits", "id_other", "TEXT"],
+  // A visitor who is in the directory now (duplicates.js): who they are there, when and by whom
+  // they were moved. The record stays, holding their visits, and is a visitor no more. With the
+  // person deleted it is an ordinary visitor again.
+  ["visitors", "person_id", "INTEGER REFERENCES people(id) ON DELETE SET NULL"],
+  ["visitors", "moved_at", "INTEGER"],
+  ["visitors", "moved_by", "TEXT"],
   // A badge's expiry date (YYYY-MM-DD, optional): good through that day, then it can't be given out.
   ["badges", "expires_on", "TEXT"],
   ["event_guests", "badge_id", "INTEGER REFERENCES badges(id) ON DELETE SET NULL"],
@@ -1111,6 +1145,7 @@ function addColumns(db) {
       SELECT v.id, v.reserved_badge_id, v.updated_at FROM visitors v WHERE v.reserved_badge_id IS NOT NULL AND EXISTS (SELECT 1 FROM badges b WHERE b.id = v.reserved_badge_id);
     UPDATE visitors SET reserved_badge_id = NULL WHERE reserved_badge_id IS NOT NULL;`);
   db.exec("CREATE INDEX IF NOT EXISTS visitor_events_series ON visitor_events(series_id, date)");
+  db.exec("CREATE INDEX IF NOT EXISTS visitors_person ON visitors(person_id)");
   // Events and visits first had one point of contact (host_id); now a list, of which host_id is
   // always the first. One with a host_id and no list yet is from before: its list starts with it.
   db.exec(`INSERT OR IGNORE INTO event_contacts (event_id, person_id, position)

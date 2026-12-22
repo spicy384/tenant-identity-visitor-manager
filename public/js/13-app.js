@@ -2,7 +2,7 @@
 // the site switcher and start-up.
 //
 //   #home  #companies  #company/3  #people  #person/7  #here  #visitors  #visitor/5  #visits
-//   #expected  #badges(/tenants|/visitors)  #temporary  #badge/4  #clearance  #clearances  #alarms  #alarm/6
+//   #duplicates  #expected  #badges(/tenants|/visitors)  #temporary  #badge/4  #clearance  #clearances  #alarms  #alarm/6
 //   #guard-reports  #guard-report/2  #floors(/3)  #offices  #rates
 //   #leases  #lease/2  #mods  #mod/5  #insurance  #charges  #invoices  #invoice/9  #balances  #payments  #finance-settings
 //   #settings  #settings/fields  #account
@@ -14,6 +14,7 @@ const VIEWS = {
   here: showHere,
   visitors: showVisitors,
   visits: showVisits,
+  duplicates: showDuplicates,
   expected: showExpected,
   badges: showBadges,
   temporary: showTemporary,
@@ -61,6 +62,7 @@ const SECTIONS = [
     { view: "expected", href: "#expected", label: "Expected", pill: "nav-expected", title: "Expected today, not yet arrived", show: canReadVisitors },
     { view: "visitors", href: "#visitors", label: "Visitors", pill: "nav-review", title: "Registered at a kiosk, not yet checked", show: canReadVisitors },
     { view: "visits", href: "#visits", label: "Visit log", show: canReadVisitors },
+    { view: "duplicates", href: "#duplicates", label: "Duplicates", title: "Visitors who look like someone in People", show: canMergePeople },
     { view: "badges", sub: "visitors", href: "#badges/visitors", label: "Visitor badges", pill: "nav-badges", title: "Badges out past their time: visitor badges with visitors who have left, and temporary badges not back by the end of their day", show: canReadBadges }
   ] },
   { id: "facilities", label: "Facilities", show: canSeeLeases, pages: [
@@ -171,6 +173,7 @@ function applyConfig() {
   for (const el of document.querySelectorAll("[data-editor]")) el.hidden = !canEditDirectory();
   for (const el of document.querySelectorAll("[data-visitors]")) el.hidden = !canReadVisitors();
   for (const el of document.querySelectorAll("[data-visitor-editor]")) el.hidden = !canEditVisitors();
+  for (const el of document.querySelectorAll("[data-merger]")) el.hidden = !canMergePeople();
   for (const el of document.querySelectorAll("[data-badges]")) el.hidden = !canReadBadges();
   for (const el of document.querySelectorAll("[data-badge-manager]")) el.hidden = !canManageBadges();
   for (const el of document.querySelectorAll("[data-badge-lender]")) el.hidden = !canLendBadges();
@@ -268,7 +271,7 @@ function route() {
   // Anything after ? is for the page itself (QuickBooks coming back to #finance-settings?qbo=connected).
   const [name, sub] = location.hash.replace(/^#/, "").split("?")[0].split("/");
   if (name === "visitor" && sub && canReadVisitors()) {
-    if (!state.view || !["visitors", "here", "visits", "home"].includes(state.view)) { showView("visitors"); showVisitors(); }
+    if (!state.view || !["visitors", "here", "visits", "home", "people", "duplicates"].includes(state.view)) { showView("visitors"); showVisitors(); }
     openVisitor(Number(sub), refreshCurrentView);
     return;
   }
@@ -321,6 +324,7 @@ function route() {
   if (view === "settings" && !isAdmin() && !canManageFields()) view = "home";
   if ((view === "companies" || view === "people") && !canReadDirectory()) view = "home";
   if (["here", "visitors", "visits", "expected"].includes(view) && !canReadVisitors()) view = "home";
+  if (view === "duplicates" && !canMergePeople()) view = "home";
   if ((view === "badges" || view === "temporary") && !canReadBadges()) view = "home";
   if (view === "clearance" && !isSecurity()) view = "home";
   if (["alarms", "guard-reports"].includes(view) && !canReadAlarms()) view = "home";

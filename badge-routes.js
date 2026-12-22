@@ -148,6 +148,9 @@ function createBadgeRoutes({ access, badges, allotments, clearance, templates, e
 
   // --- badges ------------------------------------------------------------------------------
 
+  /** Badge history rows as the caller may see them: the event a badge was lent for only to those who see visitor events. */
+  const historyOut = (req, list) => (access.canReadVisitors(req.ctx) ? list : list.map(({ eventTitle, ...row }) => row));
+
   router.get("/api/badges", readBadges, (req, res) => {
     const found = badges.list({
       q: str(req.query.q),
@@ -177,7 +180,7 @@ function createBadgeRoutes({ access, badges, allotments, clearance, templates, e
     };
     const to = day(req.query.to, "to");
     const status = str(req.query.status);
-    res.json(badges.temporaryLog({
+    const log = badges.temporaryLog({
       q: str(req.query.q),
       status: ["out", "returned", "lost", "late"].includes(status) ? status : null,
       from: day(req.query.from, "from"),
@@ -187,13 +190,14 @@ function createBadgeRoutes({ access, badges, allotments, clearance, templates, e
       sites: req.ctx.sites,
       limit: Math.min(positiveInt(req.query.limit, 100), 500),
       offset: Math.max(0, Number(str(req.query.offset)) || 0)
-    }));
+    });
+    res.json({ ...log, entries: historyOut(req, log.entries) });
   });
 
   router.get("/api/badges/:id", readBadges, (req, res) => {
     const badge = badges.get(positiveInt(req.params.id), { sites: req.ctx.sites });
     if (!badge) throw fail(404, "No such badge.");
-    res.json({ badge: badgeOut(req, badge), history: badges.history(badge.id) });
+    res.json({ badge: badgeOut(req, badge), history: historyOut(req, badges.history(badge.id)) });
   });
 
   router.post("/api/badges", manageBadges, (req, res) => {
@@ -396,7 +400,7 @@ function createBadgeRoutes({ access, badges, allotments, clearance, templates, e
     const kind = req.params.kind;
     const id = positiveInt(req.params.id);
     if (!visibleHolder(req, kind, id)) throw fail(404, "No such person or visitor.");
-    const held = badges.forHolder(kind, id);
+    const held = historyOut(req, badges.forHolder(kind, id));
     const short = (b) => {
       const out = badgeOut(req, b);
       return { id: out.id, number: out.number, facilityCode: out.facilityCode, label: out.label, type: out.type, cleared: out.cleared, clearanceLevelName: out.clearanceLevelName, template: out.template, sites: out.sites, reservedFor: keptForOther(b, kind, id) };
@@ -716,7 +720,15 @@ function createBadgeRoutes({ access, badges, allotments, clearance, templates, e
   const scopeOf = (value) => (str(value, 20) === "following" ? "following" : "one");
   const datesText = (n) => (n > 1 ? ` (${n} dates)` : "");
   /** An event as the caller may see it: without the badges kept for its guests, for those who don't see badges. */
-  const eventFor = (req, event) => (access.canReadBadges(req.ctx) ? event : { ...event, guests: event.guests.map(({ badge, ...guest }) => guest) });
+  const eventFor = (req, event) => {
+    const badgesSeen = access.canReadBadges(req.ctx);
+    const companySeen = access.fieldsFor(req.ctx, "person").some((f) => f.key === "company");
+    return {
+      ...event,
+      guests: badgesSeen ? event.guests : event.guests.map(({ badge, ...guest }) => guest),
+      people: event.people.map(({ badge, companyName, ...person }) => ({ ...person, companyName: companySeen ? companyName : null, ...(badgesSeen ? { badge } : {}) }))
+    };
+  };
 
   router.get("/api/events", readVisitors, (req, res) => {
     const from = day(req.query.from || req.query.date);
@@ -801,13 +813,17 @@ function createBadgeRoutes({ access, badges, allotments, clearance, templates, e
     if (!event.guests.some((g) => g.visitorId === visitorId)) throw fail(404, "They aren't a guest at this event.");
     const later = events.isLater(event);
     const found = later ? badges.availableLater(visitorId, event.date, { sites: req.ctx.sites }) : badges.availableFor("visitor", visitorId, { sites: req.ctx.sites });
-    const taken = events.pickedForOthers(event, visitorId);
-    const available = found.filter((b) => validAtSite(b, event.siteId) && !taken.has(b.id)).map((b) => {
-      const out = badgeOut(req, b);
-      return { id: out.id, number: out.number, facilityCode: out.facilityCode, label: out.label, cleared: out.cleared, clearanceLevelName: out.clearanceLevelName, outNow: Boolean(b.holder), reservedFor: keptForOther(b, "visitor", visitorId) };
-    });
-    res.json({ later, available });
+    res.json({ later, available: eventBadges(req, event, found, { visitorId }) });
   });
+
+  /** The badges among `found` that can be picked or given at an event, for a guest ({ visitorId }) or someone in the directory ({ personId }). */
+  function eventBadges(req, event, found, who) {
+    const taken = events.pickedForOthers(event, who);
+    return found.filter((b) => b.type === "visitor" && validAtSite(b, event.siteId) && !taken.has(b.id)).map((b) => {
+      const out = badgeOut(req, b);
+      return { id: out.id, number: out.number, facilityCode: out.facilityCode, label: out.label, cleared: out.cleared, clearanceLevelName: out.clearanceLevelName, outNow: Boolean(b.holder), reservedFor: keptForOther(b, "visitor", who.visitorId || 0) };
+    });
+  }
 
   /** Picks the visitor badge to hand an expected guest when they arrive ({ badgeId } or null). */
   router.put("/api/events/:id/guests/:visitorId/badge", editVisitors, editBadges, (req, res) => {
@@ -820,7 +836,7 @@ function createBadgeRoutes({ access, badges, allotments, clearance, templates, e
     const event = events.setGuestBadge(positiveInt(req.params.id), visitorId, badgeId, { sites: req.ctx.sites });
     const guest = event.guests.find((g) => g.visitorId === visitorId);
     auditFrom(req, "event.guest_badge", event.title, `${guest.firstName} ${guest.lastName}: ${guest.badge?.source === "event" ? `badge ${guest.badge.label}${badge ? reservedNote(badge, "visitor", visitorId) : ""}` : "no badge picked"}`);
-    return res.json({ ok: true, event });
+    return res.json({ ok: true, event: eventFor(req, event) });
   });
 
   /**
@@ -847,6 +863,94 @@ function createBadgeRoutes({ access, badges, allotments, clearance, templates, e
     const came = guest && guest.status !== "expected";
     if (guest) auditFrom(req, "event.guest_remove", event.title, `${guest.firstName} ${guest.lastName}${scope === "following" && before.seriesId ? (came ? `, the dates after ${before.date} (came on it)` : `, ${before.date} and later dates`) : ""}`);
     res.json({ ok: true, event: eventFor(req, event) });
+  });
+
+  // People in the directory on an event's list: it is held where even they need a visitor badge
+  // (includePeople). They don't check in; the badge is lent to them for the day.
+
+  /** The event and the person's entry on its list, or a 404. */
+  function eventPerson(req) {
+    const event = events.get(positiveInt(req.params.id), { sites: req.ctx.sites });
+    if (!event) throw fail(404, "No such event.");
+    const person = event.people.find((p) => p.personId === positiveInt(req.params.personId));
+    if (!person) throw fail(404, "They aren't on this event's list.");
+    return { event, person, name: `${person.firstName} ${person.lastName}` };
+  }
+  const readPeople = need(access.canReadDirectory, "This account can't see the directory.");
+
+  /** Adds someone in the directory (at any site, as with points of contact): { personId, scope }. */
+  router.post("/api/events/:id/people", editVisitors, readPeople, (req, res) => {
+    const personId = positiveInt(req.body?.personId);
+    if (!personId) throw fail(400, "Choose the person.");
+    const scope = scopeOf(req.body?.scope);
+    const event = events.addPerson(positiveInt(req.params.id), personId, { sites: req.ctx.sites, scope, by: staffName(req) });
+    const person = event.people.find((p) => p.personId === personId);
+    auditFrom(req, "event.guest_add", event.title, `${person.firstName} ${person.lastName} (in People)${scope === "following" && event.seriesId ? `, ${event.date} and later dates` : ""}`);
+    res.json({ ok: true, event: eventFor(req, event) });
+  });
+
+  router.delete("/api/events/:id/people/:personId", editVisitors, (req, res) => {
+    const { event: before, person, name } = eventPerson(req);
+    const scope = scopeOf(req.query.scope);
+    const event = events.removePerson(before.id, person.personId, { sites: req.ctx.sites, scope });
+    const came = person.status !== "expected";
+    auditFrom(req, "event.guest_remove", event.title, `${name} (in People)${scope === "following" && before.seriesId ? (came ? `, the dates after ${before.date} (came on it)` : `, ${before.date} and later dates`) : ""}`);
+    res.json({ ok: true, event: eventFor(req, event) });
+  });
+
+  /**
+   * The visitor badges someone in the directory can have at an event, as for a guest; and any
+   * visitor badge lent to them already that is valid there (holding), which can serve for it.
+   */
+  router.get("/api/events/:id/people/:personId/badge-options", editVisitors, editBadges, (req, res) => {
+    const { event, person } = eventPerson(req);
+    const later = events.isLater(event);
+    const holding = heldForEvent(req, event, person.personId);
+    // For the day itself, while they have a badge on loan another can't be given; it can still be picked for a later date.
+    const found = later ? badges.availableLater(person.personId, event.date, { sites: req.ctx.sites, kind: "person" }) : badges.availableFor("person", person.personId, { sites: req.ctx.sites, temporary: true });
+    res.json({ later, holding: holding && { id: holding.id, label: holding.label }, available: eventBadges(req, event, found, { personId: person.personId }) });
+  });
+
+  /** The visitor badge lent to a person now, if it's valid at an event's site; else null. */
+  function heldForEvent(req, event, personId) {
+    const out = badges.holder("person", personId)?.temporaryOut || [];
+    return out.map((b) => badges.get(b.id, { sites: req.ctx.sites })).find((b) => b && b.type === "visitor" && validAtSite(b, event.siteId)) || null;
+  }
+
+  /** Picks the visitor badge to hand them on the day ({ badgeId } or null). */
+  router.put("/api/events/:id/people/:personId/badge", editVisitors, editBadges, (req, res) => {
+    const { person, name } = eventPerson(req);
+    const badgeId = req.body?.badgeId === null ? null : positiveInt(req.body?.badgeId);
+    if (badgeId === null && req.body?.badgeId !== null) throw fail(400, "Choose the badge.");
+    const badge = badgeId ? badges.get(badgeId, { sites: req.ctx.sites }) : null;
+    if (badgeId && !badge) throw fail(404, "There's no such badge at your sites.");
+    const why = badge && badges.clearanceRefusal(badge, badges.holder("person", person.personId), { levelNames: seesLevels(req) });
+    if (why) throw fail(409, why);
+    const event = events.setPersonBadge(positiveInt(req.params.id), person.personId, badgeId, { sites: req.ctx.sites });
+    auditFrom(req, "event.guest_badge", event.title, `${name} (in People): ${badge ? `badge ${badge.label}${reservedNote(badge, "person", person.personId)}` : "no badge picked"}`);
+    res.json({ ok: true, event: eventFor(req, event) });
+  });
+
+  /**
+   * Hands them a visitor badge for the event, on its day ({ badgeId }): lent until the end of
+   * that day. One lent to them already serves, when it's the one named.
+   */
+  router.post("/api/events/:id/people/:personId/give-badge", editVisitors, editBadges, (req, res) => {
+    const { person, name } = eventPerson(req);
+    const badgeId = positiveInt(req.body?.badgeId);
+    const found = badgeId ? badges.get(badgeId, { sites: req.ctx.sites }) : null;
+    if (!found) throw fail(404, "There's no such badge at your sites.");
+    const { event, timeZone } = events.beforeLending(positiveInt(req.params.id), person.personId, found.id, { sites: req.ctx.sites });
+    const already = heldForEvent(req, event, person.personId)?.id === found.id;
+    let badge = found;
+    let after;
+    transaction(() => {
+      if (!already) badge = badges.assign(found.id, { kind: "person", holderId: person.personId, forEvent: { timeZone } }, { by: staffName(req), sites: req.ctx.sites, levelNames: seesLevels(req) });
+      after = events.notePersonBadge(event, person.personId, badge.holder.assignmentId);
+    });
+    if (already) auditFrom(req, "event.guest_badge", event.title, `${name} (in People): has badge ${badge.label} already`);
+    else auditFrom(req, "badge.assign", badge.label, `to ${badge.holder.name}${badge.holder.company ? ` (${badge.holder.company})` : ""}; for ${event.title}${reservedNote(found, "person", person.personId)}; lent for the day, due back ${new Date(badge.holder.dueAt).toISOString()}`);
+    res.json({ ok: true, badge: badgeOut(req, badge), already, event: eventFor(req, after) });
   });
 
   return router;

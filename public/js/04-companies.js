@@ -336,13 +336,15 @@ async function openPerson(id, onChange = () => {}) {
     person.active ? null : h("p", {}, h("span", { class: "badge muted", text: "Inactive" })),
     recordFacts(fields, person, ["firstName", "lastName", "preferredName", "active", ...CLEARANCE_KEYS]),
     clearanceSection("person", person, () => dlgRef?.finish("refresh")),
-    badgeSection("person", person.id));
+    badgeSection("person", person.id),
+    earlierVisitsSection(person, (visitorId) => dlgRef?.finish({ visitorId })));
   const actions = [];
   if (canManageFields("person")) actions.push({ label: "Add a field to this person", value: "field", more: true });
   if (isAdmin()) actions.push({ label: "Delete", kind: "danger", value: "delete", more: true });
   actions.push({ label: "Close", kind: canEditDirectory() ? "secondary" : "primary", value: null });
   if (canEditDirectory()) actions.push({ label: "Edit", kind: "primary", value: "edit" });
   const result = await openDialog({ title: personName(person), body, wide: true, actions, onOpen: (d) => { dlgRef = d; } });
+  if (result?.visitorId) { location.hash = `#visitor/${result.visitorId}`; return; }
   if (result === "refresh") {
     onChange();
     return openPerson(id, onChange);

@@ -283,7 +283,9 @@ function createKioskRoutes({ db, kiosks, visitors, events = null, sites, clock, 
     if (body.ref) {
       visitorId = takeRef(req.kiosk.id, "visitor", body.ref);
       if (!visitorId) throw fail(409, "That took a little long. Please start again.");
-      const known = raw.prepare("SELECT organization, citizenship FROM visitors WHERE id = ?").get(visitorId);
+      const known = raw.prepare("SELECT organization, citizenship FROM visitors WHERE id = ? AND person_id IS NULL").get(visitorId);
+      // Deleted, or moved to People, since they were looked up.
+      if (!known) throw fail(409, "That took a little long. Please start again.");
       const d = body.details || {};
       const fill = {};
       if (!known.organization) {

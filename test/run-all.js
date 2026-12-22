@@ -17,6 +17,7 @@ const SUITES = [
   "templates.test.js",
   "import.test.js",
   "bulk.test.js",
+  "duplicates.test.js",
   "facilities.test.js",
   "finance.test.js",
   "agreements.test.js",

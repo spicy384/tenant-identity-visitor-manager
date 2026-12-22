@@ -271,9 +271,14 @@ function createClearance({ db, now = Date.now, digitsHours = DEFAULT_DIGITS_HOUR
     }
     if (kind === "visitor") {
       const r = raw.prepare("SELECT * FROM visitors WHERE id = ?").get(Number(id));
-      return r && { kind, id: r.id, name: `${r.first_name} ${r.last_name}`, organization: r.organization };
+      return r && { kind, id: r.id, name: `${r.first_name} ${r.last_name}`, organization: r.organization, moved: Boolean(r.person_id) };
     }
     throw fail(400, "Clearances belong to people and visitors.");
+  }
+
+  /** Refuses a visitor who is in the directory now (duplicates.js): their clearance is the person's. */
+  function notMoved(h) {
+    if (h.moved) throw fail(409, `${h.name} is in People now: their clearance is on their record there.`);
   }
 
   function closeOpen(kind, id, status, by, levelId = null) {
@@ -294,6 +299,7 @@ function createClearance({ db, now = Date.now, digitsHours = DEFAULT_DIGITS_HOUR
   function requestValidation({ kind, id, last4 = null, note = null, by = null }) {
     const h = holderRow(kind, id);
     if (!h) throw fail(404, "No such person or visitor.");
+    notMoved(h);
     let digits = null;
     const given = typeof last4 === "string" ? Buffer.from(last4.trim(), "latin1") : last4;
     if (given !== null && given !== undefined && given.length) {
@@ -380,6 +386,7 @@ function createClearance({ db, now = Date.now, digitsHours = DEFAULT_DIGITS_HOUR
   function validate({ kind, id, levelId = null, granted, by, validatedAt = null }) {
     const h = holderRow(kind, id);
     if (!h) throw fail(404, "No such person or visitor.");
+    notMoved(h);
     const lvl = cleanLevelId(levelId);
     const g = cleanDate(granted, "Clearance granted");
     const table = kind === "person" ? "people" : "visitors";
@@ -406,6 +413,7 @@ function createClearance({ db, now = Date.now, digitsHours = DEFAULT_DIGITS_HOUR
   function debrief({ kind, id, levelId = null, debriefed = null, by }) {
     const h = holderRow(kind, id);
     if (!h) throw fail(404, "No such person or visitor.");
+    notMoved(h);
     const before = onRecord(kind, h.id);
     const from = before.levelId && before.validatedAt ? level(before.levelId) : null;
     if (!from) throw fail(409, `${h.name} has no validated clearance to be debriefed from.`);
@@ -439,7 +447,9 @@ function createClearance({ db, now = Date.now, digitsHours = DEFAULT_DIGITS_HOUR
     if (!Array.isArray(ids) || !ids.length) throw fail(400, "Choose at least one.");
     // Everything checked first: validating wipes digits held in memory, which a rollback
     // wouldn't bring back.
-    if (ids.some((id) => !holderRow(kind, id))) throw fail(404, "One of them doesn't exist.");
+    const holders = ids.map((id) => holderRow(kind, id));
+    if (holders.some((h) => !h)) throw fail(404, "One of them doesn't exist.");
+    holders.forEach(notMoved);
     cleanLevelId(levelId);
     cleanDate(granted, "Clearance granted");
     const results = [];
@@ -456,6 +466,28 @@ function createClearance({ db, now = Date.now, digitsHours = DEFAULT_DIGITS_HOUR
     raw.prepare("UPDATE clearance_requests SET status = 'canceled', resolved_by = ?, resolved_at = ? WHERE id = ?").run(by, now(), r.id);
     wipeDigits(r.id);
     return { holder: holderRow(r.holder_kind, r.holder_id) };
+  }
+
+  /**
+   * A visitor is becoming a person in the directory (duplicates.js): a request waiting for them
+   * goes on waiting for the person, digits and all. With one waiting for the person already, one
+   * is enough: theirs stays, unless only the visitor's still has its digits. Returns whether the
+   * person has one waiting now.
+   */
+  function requestsToPerson(visitorId, personId, by = null) {
+    sweepDigits();
+    const open = (kind, id) => raw.prepare("SELECT id FROM clearance_requests WHERE holder_kind = ? AND holder_id = ? AND status = 'open'").all(kind, Number(id)).map((r) => r.id);
+    const holdsDigits = (ids) => ids.some((id) => digitsStore.has(Number(id)));
+    const visitors = open("visitor", visitorId);
+    const persons = open("person", personId);
+    if (!visitors.length) return persons.length > 0;
+    if (persons.length && (holdsDigits(persons) || !holdsDigits(visitors))) {
+      closeOpen("visitor", visitorId, "replaced", by);
+      return true;
+    }
+    if (persons.length) closeOpen("person", personId, "replaced", by);
+    raw.prepare("UPDATE clearance_requests SET holder_kind = 'person', holder_id = ? WHERE holder_kind = 'visitor' AND holder_id = ? AND status = 'open'").run(Number(personId), Number(visitorId));
+    return true;
   }
 
   /**
@@ -589,6 +621,7 @@ function createClearance({ db, now = Date.now, digitsHours = DEFAULT_DIGITS_HOUR
     forgetHolder,
     renamed,
     noteRename,
+    requestsToPerson,
     sweepDigits,
     overview,
     stop

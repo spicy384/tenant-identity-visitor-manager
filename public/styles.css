@@ -614,6 +614,16 @@ a.dash-row:hover, .dash-add-row:hover, .dash-row.is-clickable:hover { background
 tr.is-picked td { background: var(--primary-soft); }
 .merge-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 4px; font-weight: 400; }
 .chip { min-height: 28px; padding: 0 10px; border-radius: 999px; background: var(--secondary-bg); color: var(--secondary-text); font-size: 0.82rem; font-weight: 600; }
+/* A visitor becoming a person in the directory (32-duplicates.js) */
+.form-grid > .move-intro { grid-column: 1 / -1; }
+.merge-pair { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 14px; align-items: stretch; }
+.merge-pair > div { padding: 10px 14px; background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-sm); overflow-wrap: anywhere; }
+.merge-pair .label { display: block; font-size: 0.75rem; font-weight: 600; color: var(--text-muted); }
+.merge-arrow { align-self: center; font-size: 1.3rem; color: var(--text-muted); }
+.move-notes ul { margin: 6px 0 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; }
+.moved-banner { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; padding: 10px 14px; background: var(--primary-soft); border: 1px solid var(--primary); border-radius: var(--radius-sm); }
+.badge.duplicate-strength { margin-left: 0; }
+@media (max-width: 600px) { .merge-pair { grid-template-columns: 1fr; } .merge-arrow { justify-self: center; transform: rotate(90deg); } }
 .bulk-fields { display: flex; flex-direction: column; gap: 4px; }
 .bulk-field { display: grid; grid-template-columns: minmax(160px, 240px) minmax(0, 1fr); gap: 12px; align-items: center; padding: 4px 0; border-bottom: 1px solid var(--border); }
 .bulk-field .check-row { min-height: 0; }

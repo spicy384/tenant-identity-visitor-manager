@@ -88,6 +88,7 @@
         <input id="people-search" type="search" placeholder="Search name, company, title, email or phone" />
         <label class="check-row inline-check"><input type="checkbox" id="people-inactive" /> Show inactive</label>
         <div class="toolbar-actions">
+          <a class="button-link secondary" href="#duplicates" title="Visitors who look like someone in People" data-merger>Find duplicates</a>
           <button type="button" id="people-import" class="secondary" data-editor>Import</button>
           <button type="button" id="people-export" class="secondary" data-admin>Export CSV</button>
           <button type="button" id="people-add" class="primary" data-editor>Add person</button>
@@ -135,6 +136,7 @@
           <option value="blocked">Blocked</option>
         </select>
         <div class="toolbar-actions">
+          <a class="button-link secondary" href="#duplicates" title="Visitors who look like someone in People" data-merger>Find duplicates</a>
           <button type="button" id="visitors-import" class="secondary" data-visitor-editor>Import</button>
           <button type="button" id="visitors-add" class="primary" data-visitor-editor>Add visitor</button>
         </div>
@@ -148,6 +150,20 @@
         <span id="visitors-page" class="muted"></span>
         <button type="button" id="visitors-next" class="secondary small">Next</button>
       </div>
+    </section>
+
+    <!-- Visitors who look like someone in People -->
+    <section id="view-duplicates" class="view" data-title="Duplicates" hidden>
+      <div class="toolbar">
+        <h2 class="toolbar-title">Visitors who may be in People already</h2>
+        <span class="spacer"></span>
+        <button type="button" id="duplicates-different" class="secondary" hidden></button>
+      </div>
+      <p class="muted">Compared by name, email, phone and company with everyone active in People. Merging keeps the person, and their visits stay in the visit log.</p>
+      <div class="table-wrap">
+        <table class="table phone-cards" id="duplicates-table"><thead></thead><tbody></tbody></table>
+      </div>
+      <p id="duplicates-note" class="muted small-text"></p>
     </section>
 
     <!-- The visit log -->
@@ -685,6 +701,7 @@
   <script src="/js/29-mods.js"></script>
   <script src="/js/30-agreements.js"></script>
   <script src="/js/31-season.js"></script>
+  <script src="/js/32-duplicates.js"></script>
   <script src="/js/13-app.js"></script>
 </body>
 </html>

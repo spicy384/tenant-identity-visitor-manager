@@ -155,7 +155,7 @@ function createBadges({ db, clearance, now = Date.now }) {
   }
 
   function history(badgeId, limit = 200) {
-    return raw.prepare("SELECT a.*, rb.number AS replaces_number, rb.facility_code AS replaces_code FROM badge_assignments a LEFT JOIN badges rb ON rb.id = a.replaces_badge_id WHERE a.badge_id = ? ORDER BY a.assigned_at DESC, a.id DESC LIMIT ?").all(badgeId, limit).map(assignmentRow);
+    return raw.prepare(`SELECT a.*, rb.number AS replaces_number, rb.facility_code AS replaces_code FROM badge_assignments a LEFT JOIN badges rb ON rb.id = a.replaces_badge_id WHERE a.badge_id = ? ORDER BY a.assigned_at DESC, a.id DESC LIMIT ?`).all(badgeId, limit).map(assignmentRow);
   }
 
   function assignmentRow(r) {
@@ -180,6 +180,7 @@ function createBadges({ db, clearance, now = Date.now }) {
       temporary: Boolean(r.temporary),
       dueAt: r.due_at ?? null,
       replacesNumber: r.replaces_number ? badgeLabel(r.replaces_code, r.replaces_number) : null,
+      eventTitle: r.event_title ?? null,
       overdue: Boolean(r.temporary && !r.returned_at && r.due_at && r.due_at < now())
     };
   }
@@ -452,7 +453,7 @@ function createBadges({ db, clearance, now = Date.now }) {
     if (kind === "visitor") {
       const v = raw.prepare("SELECT * FROM visitors WHERE id = ?").get(Number(id));
       return v && {
-        kind, id: v.id, name: `${v.first_name} ${v.last_name}`, company: v.organization, buildingStaff: false, active: true, blocked: Boolean(v.blocked),
+        kind, id: v.id, name: `${v.first_name} ${v.last_name}`, company: v.organization, buildingStaff: false, active: true, blocked: Boolean(v.blocked), moved: Boolean(v.person_id),
         clearanceLevelId: v.clearance_level_id, clearanceValidatedAt: v.clearance_validated_at
       };
     }
@@ -528,13 +529,15 @@ function createBadges({ db, clearance, now = Date.now }) {
   }
 
   /**
-   * The visitor badges a visitor may be given at an event still to come on `day`, among those
-   * `sites` sees: those out now count, being due back by then, but not one whose expiry comes
-   * before that day. Only those weighted as their own clearance, as in availableFor.
+   * The visitor badges a visitor (or a person, lent one for the day) may be given at an event
+   * still to come on `day`, among those `sites` sees: those out now count, being due back by
+   * then, but not one whose expiry comes before that day. A visitor is offered only those
+   * weighted as their own clearance, as in availableFor.
    */
-  function availableLater(visitorId, day, { sites = null } = {}) {
-    const h = holder("visitor", visitorId);
+  function availableLater(holderId, day, { sites = null, kind = "visitor" } = {}) {
+    const h = holder(kind, holderId);
     if (!h) throw fail(404, "No such person or visitor.");
+    if (kind === "person") h.temporaryOut = []; // one lent to them now is due back by then
     return keptLast(list({ type: "visitor", sites, limit: 5000 }).badges.filter((b) => !refusal(b, h) && !(b.expiresOn && b.expiresOn < day)).filter(offered(h)), h);
   }
 
@@ -545,13 +548,18 @@ function createBadges({ db, clearance, now = Date.now }) {
     return zonedTime(p.year, p.month, p.day + 1, 0, 0, tz);
   }
 
-  /** Gives a badge to a person or visitor; refuses one they may not hold. */
-  function assign(badgeId, { kind, holderId, visitId = null, replacesBadgeId = null }, { by = null, sites = null, levelNames = true } = {}) {
+  /**
+   * Gives a badge to a person or visitor; refuses one they may not hold. forEvent ({ timeZone },
+   * a person only): lent for an event, due back at the end of the day there, not in place of
+   * one they forgot.
+   */
+  function assign(badgeId, { kind, holderId, visitId = null, replacesBadgeId = null, forEvent = null }, { by = null, sites = null, levelNames = true } = {}) {
     const badge = get(badgeId, { sites });
     if (!badge) throw fail(404, "No such badge.");
     if (badge.holder) throw fail(409, `Badge ${badge.label} is with ${badge.holder.name}; take it back first.`);
     const h = holder(kind, holderId);
     if (!h) throw fail(404, "No such person or visitor.");
+    if (h.moved) throw fail(409, `${h.name} is in People now: give them a badge on their record there.`);
     const why = refusal(badge, h, { levelNames });
     if (why) throw fail(409, why);
     if (visitId && !raw.prepare("SELECT 1 FROM visits WHERE id = ? AND visitor_id = ?").get(visitId, h.id)) throw fail(400, "That visit isn't the visitor's.");
@@ -563,9 +571,9 @@ function createBadges({ db, clearance, now = Date.now }) {
     const loan = isLoan(badge, h);
     if (loan) {
       // Stands in for the badge they forgot: the one named, else their first (if one is on record).
-      replaces = replacesBadgeId ? h.regular.find((x) => x.id === Number(replacesBadgeId)) : h.regular[0] || null;
-      if (replacesBadgeId && !replaces) throw fail(400, `${h.name} doesn't hold that badge.`);
-      dueAt = endOfToday(h.timeZone);
+      replaces = forEvent ? null : replacesBadgeId ? h.regular.find((x) => x.id === Number(replacesBadgeId)) : h.regular[0] || null;
+      if (replacesBadgeId && !forEvent && !replaces) throw fail(400, `${h.name} doesn't hold that badge.`);
+      dueAt = endOfToday(forEvent ? forEvent.timeZone : h.timeZone);
     }
     db.transaction(() => {
       raw.prepare(`INSERT INTO badge_assignments (badge_id, holder_kind, holder_id, holder_name, holder_company, visit_id, assigned_at, assigned_by, temporary, replaces_badge_id, due_at)

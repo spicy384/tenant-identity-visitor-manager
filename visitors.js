@@ -118,6 +118,11 @@ function createVisitors({ db, fields }) {
     });
   }
 
+  /** Refuses to change a visitor who is in the directory now: `v` is a record or a row. */
+  function notMoved(v) {
+    if (v.personId ?? v.person_id) throw fail(409, `${v.firstName ?? v.first_name} ${v.lastName ?? v.last_name} is in People now, not a visitor.`);
+  }
+
   function companyVisible(companyId, sites) {
     if (!sites) return true;
     const ids = [...sites];
@@ -187,6 +192,10 @@ function createVisitors({ db, fields }) {
       clearanceStatus: statusFor("visitor", { clearanceValidatedAt: r.clearance_validated_at, clearanceRequested: r.clearance_requested }, days),
       verified: Boolean(r.verified),
       blocked: Boolean(r.blocked),
+      // In the directory now (duplicates.js): the person they are there, when and by whom moved.
+      personId: r.person_id ?? null,
+      movedAt: r.person_id ? r.moved_at : null,
+      movedBy: r.person_id ? r.moved_by : null,
       source: r.source,
       lastVisitAt: r.last_visit_at,
       companies: links.get(r.id) || [],
@@ -199,9 +208,10 @@ function createVisitors({ db, fields }) {
   /**
    * Visitors the caller may see. filter: "review" (registered at a kiosk, not yet checked
    * by staff), "blocked", or null. search: { columns, fieldIds } from access.searchable().
+   * Those moved to People aren't visitors any more, and aren't listed.
    */
   function list({ q = "", search = { columns: ["v.first_name", "v.last_name"], fieldIds: [] }, sites = null, filter = null, limit = 100, offset = 0 } = {}) {
-    const where = [];
+    const where = ["v.person_id IS NULL"];
     const params = [];
     const scope = visitorScope(sites);
     if (scope.sql) { where.push(scope.sql); params.push(...scope.params); }
@@ -236,7 +246,18 @@ function createVisitors({ db, fields }) {
 
   function reviewCount(sites = null) {
     const scope = visitorScope(sites);
-    return raw.prepare(`SELECT count(*) AS n FROM visitors v WHERE v.verified = 0${scope.sql ? ` AND ${scope.sql}` : ""}`).get(...scope.params).n;
+    return raw.prepare(`SELECT count(*) AS n FROM visitors v WHERE v.verified = 0 AND v.person_id IS NULL${scope.sql ? ` AND ${scope.sql}` : ""}`).get(...scope.params).n;
+  }
+
+  /**
+   * Every visitor the caller may see, for comparing with the directory (duplicates.js): just who
+   * they are and how to reach them. `id`: that one only.
+   */
+  function forMatching({ sites = null, id = null } = {}) {
+    const scope = visitorScope(sites);
+    return raw.prepare(`SELECT v.id, v.first_name AS firstName, v.last_name AS lastName, v.organization, v.email, v.phone, v.blocked, v.last_visit_at AS lastVisitAt
+      FROM visitors v WHERE v.person_id IS NULL${id ? " AND v.id = ?" : ""}${scope.sql ? ` AND ${scope.sql}` : ""}`).all(...(id ? [id] : []), ...scope.params)
+      .map((v) => ({ ...v, blocked: Boolean(v.blocked) }));
   }
 
   // --- writing ------------------------------------------------------------------------
@@ -310,6 +331,7 @@ function createVisitors({ db, fields }) {
     const cid = Number(companyId);
     if (!Number.isInteger(cid) || !raw.prepare("SELECT 1 FROM companies WHERE id = ?").get(cid)) throw fail(400, "Choose a company.");
     if (!companyVisible(cid, sites)) throw fail(403, "That company is not at one of your sites.");
+    notMoved(raw.prepare("SELECT first_name, last_name, person_id FROM visitors WHERE id = ?").get(visitorId) || {});
     const host = checkHost(cid, hostId);
     raw.prepare(`INSERT INTO visitor_links (visitor_id, company_id, host_id, notes, created_at) VALUES (?, ?, ?, ?, ?)
       ON CONFLICT(visitor_id, company_id) DO UPDATE SET host_id = excluded.host_id, notes = coalesce(excluded.notes, visitor_links.notes)`)
@@ -319,6 +341,7 @@ function createVisitors({ db, fields }) {
 
   function removeLink(visitorId, companyId, { sites = null } = {}) {
     if (!companyVisible(Number(companyId), sites)) throw fail(403, "That company is not at one of your sites.");
+    notMoved(raw.prepare("SELECT first_name, last_name, person_id FROM visitors WHERE id = ?").get(visitorId) || {});
     const info = raw.prepare("DELETE FROM visitor_links WHERE visitor_id = ? AND company_id = ?").run(visitorId, companyId);
     if (!info.changes) throw fail(404, "The visitor isn't linked to that company.");
     raw.prepare("UPDATE visitors SET updated_at = ? WHERE id = ?").run(Date.now(), visitorId);
@@ -355,6 +378,7 @@ function createVisitors({ db, fields }) {
   function update(id, input, { custom = new Map(), editable = [], sites = null, keepValidation = false } = {}) {
     const existing = get(id, { sites });
     if (!existing) throw fail(404, "No such visitor.");
+    notMoved(existing);
     const v = clean(input, existing);
     const values = customValues(custom, { editable, current: existing.values });
     const next = { ...existing, ...v };
@@ -385,6 +409,7 @@ function createVisitors({ db, fields }) {
   function reserveBadge(id, badgeId, { sites = null, now = Date.now() } = {}) {
     const existing = get(id, { sites });
     if (!existing) throw fail(404, "No such visitor.");
+    notMoved(existing);
     const badge = raw.prepare("SELECT id, number, facility_code, type, status FROM badges WHERE id = ?").get(Number(badgeId));
     if (!badge) throw fail(404, "No such badge.");
     badge.label = badgeLabel(badge.facility_code, badge.number);
@@ -431,6 +456,8 @@ function createVisitors({ db, fields }) {
     const from = get(fromId, { sites });
     const into = get(intoId, { sites });
     if (!from || !into) throw fail(404, "No such visitor.");
+    notMoved(from);
+    notMoved(into);
     let moved = 0;
     let clearanceDropped = false;
     db.transaction(() => {
@@ -469,10 +496,12 @@ function createVisitors({ db, fields }) {
 
   let nameCache = null; // [{ id, firstName, lastName }], rebuilt after any change
 
-  /** Visitors whose name matches `typed` (see names.js), best first. */
+  /** Visitors whose name matches `typed` (see names.js), best first; never one who is in People now. */
   function findByName(typed) {
     if (!nameCache) nameCache = raw.prepare("SELECT id, first_name AS firstName, last_name AS lastName FROM visitors").all();
-    return matchNames(typed, nameCache).map((c) => c.id);
+    // Asked each time: a move, or deleting the person, happens elsewhere.
+    const moved = new Set(raw.prepare("SELECT id FROM visitors WHERE person_id IS NOT NULL").all().map((r) => r.id));
+    return matchNames(typed, moved.size ? nameCache.filter((c) => !moved.has(c.id)) : nameCache).map((c) => c.id);
   }
 
   // --- visits ---------------------------------------------------------------------------
@@ -645,6 +674,7 @@ function createVisitors({ db, fields }) {
   function checkIn({ visitorId, siteId, companyId, hostId = null, hostIds = null, purpose = null, by = null, kioskId = null, idType = null, idOther = null, now = Date.now() }) {
     const visitor = raw.prepare("SELECT * FROM visitors WHERE id = ?").get(visitorId);
     if (!visitor) throw fail(404, "No such visitor.");
+    notMoved(visitor);
     const site = raw.prepare("SELECT * FROM sites WHERE id = ?").get(siteId);
     if (!site || !site.active) throw fail(400, "That site isn't open.");
     const company = activeCompany(companyId);
@@ -1029,10 +1059,10 @@ function createVisitors({ db, fields }) {
   function findMatch({ email = null, firstName, lastName }) {
     const mail = String(email || "").trim().toLowerCase();
     if (mail) {
-      const byMail = raw.prepare("SELECT id FROM visitors WHERE email = ?").get(mail);
+      const byMail = raw.prepare("SELECT id FROM visitors WHERE email = ? AND person_id IS NULL").get(mail);
       if (byMail) return byMail.id;
     }
-    const byName = raw.prepare("SELECT id, email FROM visitors WHERE lower(first_name) = lower(?) AND lower(last_name) = lower(?)").all(String(firstName || "").trim(), String(lastName || "").trim())
+    const byName = raw.prepare("SELECT id, email FROM visitors WHERE lower(first_name) = lower(?) AND lower(last_name) = lower(?) AND person_id IS NULL").all(String(firstName || "").trim(), String(lastName || "").trim())
       .filter((r) => !mail || !r.email);
     if (byName.length > 1) throw fail(409, `More than one visitor is called ${firstName} ${lastName}; give an email to tell them apart.`);
     return byName[0]?.id ?? null;
@@ -1045,6 +1075,7 @@ function createVisitors({ db, fields }) {
     verifyId, setStage, updateVisit, cancelCheckIn, reserveBadge, releaseBadge, companyOfPerson, companyHere, sitesOfContact,
     list,
     get,
+    forMatching,
     findMatch,
     reviewCount,
     create,

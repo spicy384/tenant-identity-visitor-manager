@@ -181,7 +181,7 @@ function badgeExpiryCell(b) {
 /** "Lent for the day, in place of P-001, due back today 11:59 PM" for a badge lent for the day. */
 function temporaryText(a) {
   if (!a?.temporary) return "";
-  return `Temporary${a.replacesNumber ? `, in place of ${a.replacesNumber}` : ""}, due back ${fmtDateTime(a.dueAt - 60000)}`;
+  return `Temporary${a.eventTitle ? `, for ${a.eventTitle}` : ""}${a.replacesNumber ? `, in place of ${a.replacesNumber}` : ""}, due back ${fmtDateTime(a.dueAt - 60000)}`;
 }
 
 /** Who may lend badges for the day from anywhere: those who give badges out and can find people. */
@@ -572,7 +572,7 @@ async function openBadge(id, onChange = () => {}) {
           h("td", {}, h("span", { text: a.holderName }), a.holderCompany ? h("div", { class: "muted small-text", text: a.holderCompany }) : null),
           h("td", { class: "small-text" }, fmtDateTime(a.assignedAt), a.assignedBy ? h("div", { class: "muted", text: a.assignedBy }) : null),
           h("td", { class: "small-text" }, a.returnedAt ? [fmtDateTime(a.returnedAt), a.returnedBy ? h("div", { class: "muted", text: a.returnedBy }) : null] : h("span", { class: "badge warn", text: "Still out" })),
-          h("td", { class: "small-text" }, a.outcome === "lost" ? h("span", { class: "badge bad", text: "Lost" }) : "", a.temporary ? h("div", { class: "muted", text: `in place of ${a.replacesNumber || "their badge"}` }) : null, a.note ? h("div", { class: "muted", text: a.note }) : null))))))
+          h("td", { class: "small-text" }, a.outcome === "lost" ? h("span", { class: "badge bad", text: "Lost" }) : "", a.temporary ? h("div", { class: "muted", text: a.eventTitle ? `for ${a.eventTitle}` : a.replacesNumber ? `in place of ${a.replacesNumber}` : "lent for the day" }) : null, a.note ? h("div", { class: "muted", text: a.note }) : null))))))
       : h("p", { class: "muted", text: "Never given out." }));
   // The likely next step is the main button; Lost and Delete wait under More.
   const actions = [];
@@ -723,7 +723,7 @@ function badgeSection(kind, holderId, { onChange = null, showCurrent = true } = 
     }
     if (data.past.length) {
       parts.push(h("details", {}, h("summary", { class: "small-text", text: `Earlier badges (${data.past.length})` }),
-        h("ul", { class: "plain-list small-text" }, data.past.map((a) => h("li", {}, h("span", { class: "mono", text: a.badgeLabel }), ` ${fmtDate(a.assignedAt)} to ${fmtDate(a.returnedAt)}${a.outcome === "lost" ? ", lost" : ""}`)))));
+        h("ul", { class: "plain-list small-text" }, data.past.map((a) => h("li", {}, h("span", { class: "mono", text: a.badgeLabel }), ` ${fmtDate(a.assignedAt)} to ${fmtDate(a.returnedAt)}${a.eventTitle ? `, for ${a.eventTitle}` : ""}${a.outcome === "lost" ? ", lost" : ""}`)))));
     }
     box.replaceChildren(...parts);
   }
@@ -883,7 +883,7 @@ function temporaryOutcome(e) {
 async function loadTemporaryLog() {
   const table = $("temporary-log-table");
   showFilterCounts();
-  const head = ["Badge", "Held by", "In place of", "Given", "Due back", "Back", "Status", "Note"];
+  const head = ["Badge", "Held by", "In place of, or for", "Given", "Due back", "Back", "Status", "Note"];
   table.tHead.replaceChildren(h("tr", {}, head.map((t) => h("th", { text: t }))));
   const q = $("temporary-search").value.trim();
   const filters = { status: $("temporary-status").value, from: $("temporary-from").value, to: $("temporary-to").value };
@@ -900,7 +900,7 @@ async function loadTemporaryLog() {
     const row = h("tr", { class: "clickable" },
       h("td", {}, h("strong", { class: "mono", text: e.badgeLabel })),
       h("td", {}, temporaryHolder(e.holderName, e.holderCompany, e.kind === "person" ? e.holderId : null)),
-      h("td", { class: "mono", text: e.replacesNumber || "" }),
+      e.eventTitle ? h("td", { class: "small-text", text: `For ${e.eventTitle}` }) : h("td", { class: "mono", text: e.replacesNumber || "" }),
       h("td", { class: "small-text" }, h("span", { class: "nowrap", text: fmtDateTime(e.assignedAt) }), by(e.assignedBy)),
       h("td", { class: "small-text nowrap", text: e.dueAt ? fmtDateTime(e.dueAt - 60000) : "" }),
       h("td", { class: "small-text" }, e.returnedAt ? [h("span", { class: "nowrap", text: fmtDateTime(e.returnedAt) }), by(e.returnedBy)] : ""),

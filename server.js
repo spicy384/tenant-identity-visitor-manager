@@ -15,6 +15,8 @@ const { createVisitClock } = require("./visit-clock");
 const { createLogRetention } = require("./log-retention");
 const { createKioskRoutes } = require("./kiosk-routes");
 const { createVisitorRoutes } = require("./visitor-routes");
+const { createDuplicates } = require("./duplicates");
+const { createDuplicateRoutes } = require("./duplicate-routes");
 const { COUNTRIES } = require("./countries");
 const { ID_TYPES, OTHER_ID } = require("./visitors");
 const { createApiClients } = require("./api-clients");
@@ -342,6 +344,7 @@ app.use("/api", authGuard.requireAuth, (req, res, next) => {
   next();
 });
 const admin = authGuard.requireAdmin;
+const duplicates = createDuplicates({ db, directory, visitors, clearance, badges });
 const clearanceRoutes = createClearanceRoutes({ access, clearance, directory, visitors, badges, admin, auditFrom });
 
 /** Requires at least `level` ("read" or "edit") on the directory. */
@@ -1214,7 +1217,7 @@ function importClearances(req, rows, { where, from = "CSV", skipProblems = false
   const everyone = [
     ...db.raw.prepare(`SELECT p.id, p.first_name, p.last_name, p.preferred_name, p.email, p.active, c.name AS company, p.clearance_validated_at
       FROM people p JOIN companies c ON c.id = p.company_id`).all().map((r) => ({ ...r, kind: "person", tenants: [] })),
-    ...db.raw.prepare("SELECT id, first_name, last_name, NULL AS preferred_name, email, 1 AS active, organization AS company, clearance_validated_at FROM visitors").all()
+    ...db.raw.prepare("SELECT id, first_name, last_name, NULL AS preferred_name, email, 1 AS active, organization AS company, clearance_validated_at FROM visitors WHERE person_id IS NULL").all()
       .map((r) => ({ ...r, kind: "visitor", tenants: linked.get(r.id) || [] }))
   ];
   const byWord = new Map();
@@ -1729,7 +1732,8 @@ function kioskAddress(req) {
   return `${proto}://${hostname}:${KIOSK_PORT}/kiosk/`;
 }
 
-app.use(createVisitorRoutes({ access, visitors, directory, kiosks, clock, admin, auditFrom, publicFields, kioskAddress, kioskPort: KIOSK_PORT, badges, events, clearance, transaction: (fn) => db.transaction(fn) }));
+app.use(createVisitorRoutes({ access, visitors, directory, kiosks, clock, admin, auditFrom, publicFields, kioskAddress, kioskPort: KIOSK_PORT, badges, events, clearance, duplicates, transaction: (fn) => db.transaction(fn) }));
+app.use(createDuplicateRoutes({ access, duplicates, directory, visitors, clearance, badges, writePlan, auditFrom, transaction: (fn) => db.transaction(fn) }));
 // The clearance routes first: they mark everything under /api/clearance no-store, the
 // level list the badge routes answer included.
 app.use(clearanceRoutes.router);
