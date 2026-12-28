@@ -33,6 +33,7 @@ async function loadVisitors() {
   visitorsView.visitors = data.visitors;
   visitorsView.empty = q || filter ? "Nobody matches." : "No visitors yet. They appear here when they check in at a kiosk, or add one.";
   drawVisitors();
+  setTitleNote("visitors-note", q || filter ? `${data.total} found` : countText(data.total, "visitor"));
   const from = data.total ? visitorsView.offset + 1 : 0;
   $("visitors-page").textContent = `${from}-${visitorsView.offset + data.visitors.length} of ${data.total}`;
   $("visitors-prev").disabled = visitorsView.offset === 0;
@@ -63,7 +64,7 @@ function drawVisitors() {
   const rows = list.map((v) => {
     const row = h("tr", { class: `clickable${selection?.has(v.id) ? " is-picked" : ""}` },
       selection ? h("td", { class: "pick-cell", onclick: (e) => e.stopPropagation() }, tick(selection.has(v.id), `Choose ${visitorName(v)}`, (on) => selection.set([v.id], on))) : null,
-      h("td", {}, h("strong", { text: visitorName(v) }), visitorBadges(v)),
+      h("td", {}, rowLink(`#visitor/${v.id}`, visitorName(v)), visitorBadges(v)),
       showOrg ? h("td", { text: v.organization || "" }) : null,
       h("td", { class: "small-text", text: (v.companies || []).map((c) => c.companyName).join(", ") }),
       h("td", { class: "small-text nowrap", text: v.lastVisitAt ? fmtDateTime(v.lastVisitAt) : "Never" }));
@@ -436,7 +437,7 @@ async function openVisitor(id, onChange = () => {}) {
     toast(error.message, "error");
     return again();
   }
-  if (location.hash.startsWith("#visitor/")) history.back();
+  leaveRecord("visitor", "#visitors");
 }
 
 function showVisitors() {

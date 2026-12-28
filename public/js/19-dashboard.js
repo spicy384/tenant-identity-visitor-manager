@@ -6,16 +6,27 @@
 const DASHBOARD_REFRESH_MS = 60 * 1000;
 const DASHBOARD_LIST_MAX = 8;
 // loaded: each module's last contents, shown while it reloads instead of a blank.
-const dashboard = { editing: false, draft: null, timer: null, tenantsQuery: "", cards: [], columns: 0, loaded: new Map() };
+// run: which drawing of the page this is, so an earlier one's answers don't rearrange it.
+const dashboard = { editing: false, draft: null, timer: null, tenantsQuery: "", cards: [], shown: [], columns: 0, loaded: new Map(), run: 0 };
 // The narrowest a column of cards gets, and the space between columns (as in styles.css).
 const DASHBOARD_COLUMN_MIN = 320;
 const DASHBOARD_GAP = 16;
+const DASHBOARD_LEAD = 1.35;
 
 const siteParams = (extra = {}) => new URLSearchParams({ ...siteQuery(), ...extra });
 
-/** A clickable row: a main line, a muted second line, and something on the right. */
-function dashRow({ href = null, onclick = null, main, sub = null, right = null }) {
-  const content = [h("span", { class: "dash-row-main" }, h("span", { class: "dash-row-title" }, main), sub ? h("span", { class: "muted small-text", text: sub }) : null), right ? h("span", { class: "dash-row-right" }, right) : null];
+/**
+ * A clickable row: a main line, a muted second line, and something on the right. A row with a
+ * button in it can't be a link itself: with open (an address), its main line is the link, and
+ * a click anywhere else on the row goes there too. badge: shown before the main line.
+ */
+function dashRow({ href = null, open = null, onclick = null, main, sub = null, right = null, badge = null }) {
+  if (open) {
+    onclick = () => { location.hash = open; };
+    main = h("a", { href: open, onclick: (e) => e.stopPropagation() }, main);
+  }
+  const text = h("span", { class: "dash-row-main" }, h("span", { class: "dash-row-title" }, main), sub ? h("span", { class: "muted small-text", text: sub }) : null);
+  const content = [badge ? h("span", { class: "dash-with-badge" }, badge, text) : text, right ? h("span", { class: "dash-row-right" }, right) : null];
   return href ? h("a", { class: "dash-row", href }, content) : h("div", { class: onclick ? "dash-row is-clickable" : "dash-row", onclick }, content);
 }
 
@@ -37,11 +48,14 @@ function coverRow(c) {
 
 /**
  * The modules. load() returns { count, body }: count goes beside the title (null for none).
+ * One with nothing to report (a count of 0, unless it says empty itself) isn't drawn as a card:
+ * it joins the line under them, by its clear ("temporary badges") or its quiet sentence.
  * The server decides which a role may have (prefs.js); these say what each shows.
  */
 const DASHBOARD_MODULES = {
   badgeNeeded: {
     title: "Complete check-in",
+    clear: "check-ins",
     description: "Visitors who checked in at a kiosk and wait for the desk to check their ID and give them a badge.",
     href: "#here",
     async load() {
@@ -50,18 +64,20 @@ const DASHBOARD_MODULES = {
         onclick: () => continueCheckIn(a.visitId),
         main: a.name,
         sub: [a.stage === "id" ? (a.noBadge ? "Check their ID (no badge necessary)" : "Check their ID") : "Needs a badge", a.companyName, multiSite() && !state.site ? a.siteName : null, agoText(a.checkedInAt)].filter(Boolean).join(" · "),
-        right: h("button", { type: "button", class: "primary small", text: checkinNext(a), onclick: (e) => { e.stopPropagation(); continueCheckIn(a.visitId); } })
+        right: h("button", { type: "button", class: "do small", text: checkinNext(a), onclick: (e) => { e.stopPropagation(); continueCheckIn(a.visitId); } })
       }))), "Nobody is waiting at the desk.") };
     }
   },
   here: {
     title: "In the building",
+    quiet: "Nobody is in the building.",
     description: "Visitors checked in now, at the chosen site.",
     href: "#here",
     async load() {
       const { visits, total } = await api(`/api/visits?${siteParams({ status: "open", limit: "50" })}`);
-      // A row with a button can't be a link: the name is, and the rest of the row opens it too.
-      const open = (v) => { location.hash = `#visitor/${v.visitorId}`; };
+      // Those the desk is still checking in are in the banner above, with what they wait for.
+      const waiting = canGiveBadges() ? visits.filter((v) => ["id", "badge"].includes(v.checkinStage)) : [];
+      const list = visits.filter((v) => !waiting.includes(v));
       const checkOut = async (e, v) => {
         e.stopPropagation();
         e.target.disabled = true;
@@ -73,17 +89,23 @@ const DASHBOARD_MODULES = {
           e.target.disabled = false;
         }
       };
-      return { count: total, body: dashList(visits.map((v) => dashRow({
-        onclick: () => open(v),
-        main: h("a", { href: `#visitor/${v.visitorId}`, text: visitorName(v.visitor), onclick: (e) => e.stopPropagation() }),
-        sub: [v.companyName, v.hostName ? `host ${v.hostName}` : null, multiSite() && !state.site ? v.siteName : null].filter(Boolean).join(" · "),
-        right: h("span", { class: "btn-row" }, h("span", { class: "muted small-text", text: fmtDateTime(v.checkedInAt) }),
+      const rows = list.map((v) => dashRow({
+        open: `#visitor/${v.visitorId}`,
+        badge: v.heldBadges?.length ? badgeTag(v.heldBadges[0]) : null,
+        main: visitorName(v.visitor),
+        sub: [v.companyName, v.hostName ? `host ${v.hostName}` : null, multiSite() && !state.site ? v.siteName : null].filter(Boolean).join(", "),
+        // Today goes without saying.
+        right: h("span", { class: "btn-row" }, h("span", { class: "dash-when", text: fmtDateTime(v.checkedInAt).replace(/^Today /, "") }),
           canEditVisitors() ? h("button", { type: "button", class: "secondary small", text: "Check out", onclick: (e) => checkOut(e, v) }) : null)
-      })), "Nobody is checked in right now.", { more: "#here" }) };
+      }));
+      const left = Math.max(0, total - waiting.length - DASHBOARD_LIST_MAX);
+      return { count: total, body: h("div", { class: "dash-list" }, rows.slice(0, DASHBOARD_LIST_MAX),
+        waiting.length || left ? h("a", { class: "small-text dash-more", href: "#here", text: [left ? `${left} more` : null, waiting.length ? `${waiting.length}${left ? "" : " more"}, still being checked in` : null].filter(Boolean).join(" and ") }) : null) };
     }
   },
   expected: {
     title: "Expected today",
+    quiet: "Nobody is expected today.",
     description: "Today's visitor events and their guests, with who has arrived. A guest who left before a later event is expected at it again.",
     href: "#expected",
     async load() {
@@ -106,31 +128,40 @@ const DASHBOARD_MODULES = {
           e.target.disabled = false;
         }
       };
-      return { count: waiting, body: dashList(guests.map((g) => {
-        const sub = [g.event.startTime, g.event.title, g.event.companyName].filter(Boolean).join(" · ");
+      const guestRow = (g) => {
         // Someone in the directory, where even they need a visitor badge: given one, not checked in.
         if (g.personId) {
-          const open = canReadDirectory() ? () => { location.hash = guestHref(g); } : null;
           const give = async (e) => { e.stopPropagation(); if (await giveEventBadge(g.event, g)) loadDashboard(); };
-          return dashRow({ onclick: open, main: `${g.firstName} ${g.lastName}`, sub: `${sub} · In People`,
-            right: g.status === "expected" && canGiveBadges() && canEditVisitors() ? h("button", { type: "button", class: "primary small", text: "Give badge", onclick: give }) : status(g) });
+          return dashRow({ open: canReadDirectory() ? guestHref(g) : null, main: `${g.firstName} ${g.lastName}`, sub: "In People",
+            right: g.status === "expected" && canGiveBadges() && canEditVisitors() ? h("button", { type: "button", class: "do small", text: "Give badge", onclick: give }) : status(g) });
         }
-        // A row with a button can't be a link: the rest of the row opens the visitor.
         if (g.status === "expected" && canEditVisitors()) {
-          return dashRow({ onclick: () => { location.hash = `#visitor/${g.visitorId}`; }, main: `${g.firstName} ${g.lastName}`, sub,
-            right: h("button", { type: "button", class: "primary small", text: "Check in", onclick: (e) => checkIn(e, g) }) });
+          return dashRow({ open: `#visitor/${g.visitorId}`, main: `${g.firstName} ${g.lastName}`,
+            right: h("button", { type: "button", class: "do small", text: "Check in", onclick: (e) => checkIn(e, g) }) });
         }
         // Left while the event is still on: they may be back for it.
         if (g.mayReturn && canEditVisitors()) {
-          return dashRow({ onclick: () => { location.hash = `#visitor/${g.visitorId}`; }, main: `${g.firstName} ${g.lastName}`, sub,
+          return dashRow({ open: `#visitor/${g.visitorId}`, main: `${g.firstName} ${g.lastName}`,
             right: h("span", { class: "btn-row" }, status(g), h("button", { type: "button", class: "secondary small", text: "Check in again", onclick: (e) => checkIn(e, g) })) });
         }
-        return dashRow({ href: `#visitor/${g.visitorId}`, main: `${g.firstName} ${g.lastName}`, sub, right: status(g) });
-      }), events.length ? "Every guest has arrived." : "Nobody is expected today.", { more: "#expected" }) };
+        return dashRow({ href: `#visitor/${g.visitorId}`, main: `${g.firstName} ${g.lastName}`, right: status(g) });
+      };
+      // Under each event, in a strip of its own, its guests: those not here yet are the first
+      // to be shown when there are too many for the card.
+      const shown = guests.slice(0, DASHBOARD_LIST_MAX);
+      const strip = (e) => h("div", { class: "dash-event" }, e.startTime ? h("time", { datetime: e.startTime, text: eventClock(e.startTime) }) : null,
+        h("div", {}, e.title, e.companyName ? h("span", { text: ` for ${e.companyName}` }) : null));
+      return { count: waiting, empty: !guests.length, body: h("div", {},
+        [...events].sort((a, b) => String(a.startTime || "").localeCompare(String(b.startTime || ""))).map((e) => {
+          const mine = shown.filter((g) => g.event === e);
+          return mine.length ? [strip(e), h("div", { class: "dash-list" }, mine.map(guestRow))] : null;
+        }),
+        guests.length > shown.length ? h("a", { class: "small-text dash-more", href: "#expected", text: `${guests.length - shown.length} more` }) : null) };
     }
   },
   review: {
     title: "Visitors to check",
+    clear: "new visitors",
     description: "People who registered themselves at a kiosk and haven't been checked by staff.",
     href: "#visitors",
     async load() {
@@ -145,6 +176,7 @@ const DASHBOARD_MODULES = {
   },
   badgesOut: {
     title: "Badges out past their time",
+    clear: "badges out past their time",
     description: "Visitor badges with visitors who have left, and temporary badges not back by the end of their day, each with a button to take it back.",
     href: "#badges/visitors",
     async load() {
@@ -154,7 +186,7 @@ const DASHBOARD_MODULES = {
       ]);
       const list = [...overdue.badges.map((b) => ({ b, why: "Temporary, overdue" })), ...left.badges.map((b) => ({ b, why: "Visitor has left" }))];
       const since = (b) => h("span", { class: "muted small-text", text: b.holder ? fmtDateTime(b.holder.assignedAt) : "" });
-      const label = (b) => h("span", { class: "with-thumb" }, templateImg(b.template), h("span", { class: "mono", text: b.label }));
+      const label = (b) => badgeTag(b);
       // Handed back at last: taken back from here, by those who take badges back.
       const takeBack = async (e, b) => {
         e.stopPropagation();
@@ -173,6 +205,7 @@ const DASHBOARD_MODULES = {
   },
   temporaryOut: {
     title: "Temporary badges out",
+    clear: "temporary badges",
     description: "The temporary badges people have now, those overdue first, each with a button to take it back.",
     href: "#temporary",
     async load() {
@@ -180,7 +213,7 @@ const DASHBOARD_MODULES = {
       // Overdue first, then the ones due back soonest.
       const list = badges.filter((b) => b.holder).sort((a, b) => Number(b.holder.overdue) - Number(a.holder.overdue) || (a.holder.dueAt ?? Infinity) - (b.holder.dueAt ?? Infinity));
       const overdue = list.filter((b) => b.holder.overdue).length;
-      const label = (b) => h("span", { class: "with-thumb" }, templateImg(b.template), h("span", { class: "mono", text: b.label }));
+      const label = (b) => badgeTag(b);
       // Who has it comes first: on a narrow screen the line is cut short at its end.
       const due = (b) => (b.holder.overdue ? h("span", { class: "badge bad", text: "Overdue" }) : null);
       const sub = (b) => [b.holder.name, b.holder.company, b.holder.dueAt ? `due back ${fmtDateTime(b.holder.dueAt - 60000)}` : null, b.holder.replacesNumber ? `in place of ${b.holder.replacesNumber}` : null].filter(Boolean).join(" · ");
@@ -224,6 +257,7 @@ const DASHBOARD_MODULES = {
   },
   clearanceQueue: {
     title: "Clearances to validate",
+    clear: "clearance requests",
     description: "Requests waiting for the Security role (the digits stay in the queue).",
     href: "#clearance",
     async load() {
@@ -238,13 +272,14 @@ const DASHBOARD_MODULES = {
   },
   alarms: {
     title: "Alarms not opened",
+    clear: "alarms",
     description: "Alarm notices from the monitoring center that no one has opened yet.",
     href: "#alarms",
     async load() {
       const { alarms, total } = await api(`/api/security/alarms?${siteParams({ unread: "1", limit: "50" })}`);
       return { count: total, attention: total > 0, body: dashList(alarms.map((a) => dashRow({
         href: `#alarm/${a.id}`,
-        main: a.event || "Alarm",
+        main: alarmName(a.event),
         sub: [a.accountName || a.account, a.zone ? `Zone ${a.zone}${a.zoneName ? ` · ${a.zoneName}` : ""}` : null, multiSite() && !state.site ? a.siteName : null].filter(Boolean).join(" · "),
         right: h("span", { class: "muted small-text", text: agoText(a.receivedAt) })
       })), "Every alarm has been opened.", { more: "#alarms" }) };
@@ -252,6 +287,7 @@ const DASHBOARD_MODULES = {
   },
   guardReports: {
     title: "Guard reports not opened",
+    clear: "guard reports",
     description: "Guard daily reports that no one has opened yet, with anything that needs a look.",
     href: "#guard-reports",
     async load() {
@@ -267,6 +303,7 @@ const DASHBOARD_MODULES = {
   },
   rechecks: {
     title: "Visitor re-checks",
+    clear: "visitor re-checks",
     description: "Visitors whose validated clearance runs out within 30 days, or already has.",
     href: "#clearances",
     async load() {
@@ -281,6 +318,7 @@ const DASHBOARD_MODULES = {
   },
   debriefed: {
     title: "Recently debriefed",
+    quiet: "Nobody was debriefed lately.",
     description: "People and visitors debriefed in the last 30 days, and the clearance each was left with.",
     href: "#clearances",
     async load() {
@@ -303,7 +341,7 @@ const DASHBOARD_MODULES = {
       const let_ = s.sqft.total ? Math.round((s.sqft.occupied / s.sqft.total) * 100) : 0;
       const stat = (status, n) => h("a", { class: "dash-stat", href: `#offices`, onclick: () => { $("offices-status").value = status; } },
         h("span", { class: `plan-swatch status-${status}`, "aria-hidden": "true" }), h("strong", { text: String(n) }), h("span", { class: "muted small-text", text: OFFICE_STATUS[status].label }));
-      return { count: s.available, body: h("div", { class: "stack" },
+      return { count: s.available, empty: false, body: h("div", { class: "stack" },
         h("div", { class: "dash-stats" }, Object.keys(OFFICE_STATUS).map((st) => stat(st, s[st]))),
         h("div", { class: "occupancy-bar", role: "img", "aria-label": `${let_}% of the space let` }, h("span", { style: `width: ${let_}%` })),
         h("p", { class: "small-text" }, h("strong", { text: `${let_}% let` }), h("span", { class: "muted", text: ` · ${fmtSqft(s.sqft.occupied)} of ${fmtSqft(s.sqft.total)} · ${fmtMoney(s.monthly)} a month` }))) };
@@ -311,6 +349,7 @@ const DASHBOARD_MODULES = {
   },
   leasesEnding: {
     title: "Leases ending soon",
+    clear: "leases ending",
     description: "Leases that end within 90 days, or ended in the last 30. Not those of inactive companies.",
     href: "#leases",
     async load() {
@@ -326,6 +365,7 @@ const DASHBOARD_MODULES = {
   },
   leaseNotices: {
     title: "Lease notices due",
+    clear: "lease notices",
     description: "Leases whose tenant must soon say whether they are staying, or hasn't by the notice date. Not those of inactive companies.",
     href: "#leases",
     async load() {
@@ -340,6 +380,7 @@ const DASHBOARD_MODULES = {
   },
   roomRentals: {
     title: "Room rentals coming up",
+    quiet: "No room rentals are coming up.",
     description: "Rooms rented by the hour under a facilities use agreement, today and in the next 30 days, soonest first.",
     href: "#leases/agreements",
     async load() {
@@ -357,6 +398,7 @@ const DASHBOARD_MODULES = {
   },
   insurance: {
     title: "Insurance to renew",
+    clear: "insurance",
     description: "Tenants with an office whose certificate of insurance has expired, expires within 30 days, or isn't on file.",
     href: "#insurance",
     async load() {
@@ -366,6 +408,7 @@ const DASHBOARD_MODULES = {
   },
   insuranceExpiring: {
     title: "COIs expiring or expired",
+    clear: "certificates of insurance",
     description: "Certificates of insurance that run out within 30 days or ran out in the last 30, earliest date first.",
     href: "#insurance",
     async load() {
@@ -376,6 +419,7 @@ const DASHBOARD_MODULES = {
   },
   overdueInvoices: {
     title: "Overdue invoices",
+    clear: "overdue invoices",
     description: "Issued invoices past their due date with a balance, oldest first.",
     href: "#invoices",
     async load() {
@@ -394,11 +438,12 @@ const DASHBOARD_MODULES = {
   },
   validations: {
     title: "Recently validated",
+    quiet: "Nothing was validated lately.",
     description: "Clearances validated in the last 30 days, and by whom.",
     href: "#clearances",
     async load() {
       const { recent } = await clearanceOverview();
-      return { count: null, body: dashList(recent.map((x) => dashRow({
+      return { count: null, empty: !recent.length, body: dashList(recent.map((x) => dashRow({
         href: holderHref(x),
         main: x.name,
         sub: [x.levelName || "Uncleared", x.validatedBy ? `by ${x.validatedBy}` : null].filter(Boolean).join(" · "),
@@ -422,12 +467,13 @@ function moduleCard(id) {
   // What it showed last while it reloads (the refresh every minute, a site switch); its shape the first time.
   const kept = dashboard.editing ? null : dashboard.loaded.get(id);
   const body = h("div", { class: "dash-body" }, kept ? kept.body : skeletonLines());
+  let loading = null;
   if (kept) {
     count.textContent = String(kept.count ?? "");
     count.hidden = !kept.count;
     count.classList.toggle("attention", Boolean(kept.attention));
   }
-  const card = h("section", { class: "dash-card", dataset: { module: id } },
+  const card = h("section", { class: `dash-card${id === "here" && !dashboard.editing ? " lead" : ""}`, dataset: { module: id } },
     h("div", { class: "dash-card-head" },
       // Customizing, the title isn't a link (a click would leave the page) and a grip shows the card can be dragged.
       dashboard.editing ? h("h3", {}, h("span", { class: "dash-grip", "aria-hidden": "true" }), h("span", { text: def.title }))
@@ -441,8 +487,8 @@ function moduleCard(id) {
     body.replaceChildren(h("p", { class: "muted small-text", text: def.description }));
   } else {
     if (kept) card.classList.toggle("needs-attention", Boolean(kept.attention));
-    def.load().then((r) => {
-      dashboard.loaded.set(id, r);
+    loading = def.load().then((r) => {
+      dashboard.loaded.set(id, { ...r, empty: r.empty ?? r.count === 0 });
       body.replaceChildren(r.body);
       if (r.count !== null && r.count !== undefined) {
         count.textContent = String(r.count);
@@ -450,9 +496,13 @@ function moduleCard(id) {
         count.classList.toggle("attention", Boolean(r.attention));
       }
       card.classList.toggle("needs-attention", Boolean(r.attention));
-    }).catch((error) => body.replaceChildren(h("p", { class: "message error", text: error.message })));
+    }).catch((error) => {
+      // Not known to be clear any more: the card is there to say why.
+      dashboard.loaded.delete(id);
+      body.replaceChildren(h("p", { class: "message error", text: error.message }));
+    });
   }
-  return card;
+  return { card, loading };
 }
 
 function moveModule(id, by) {
@@ -485,17 +535,61 @@ function renderDashboard() {
   $("home-search").hidden = dashboard.editing || !canReadDirectory();
   $("home-edit-bar").hidden = !dashboard.editing;
   const list = (dashboard.editing ? dashboard.draft : state.prefs.dashboard).filter((id) => DASHBOARD_MODULES[id]);
-  const cards = list.map((id) => moduleCard(id));
+  const run = ++dashboard.run;
+  const made = list.map((id) => moduleCard(id));
+  const cards = made.map((m) => m.card);
   if (dashboard.editing) cards.push(addModuleCard());
   else if (!list.length) cards.push(h("section", { class: "dash-card" }, h("p", { class: "muted", text: "Your dashboard is empty. Customize it to add modules." })));
   dashboard.cards = cards;
   placeCards();
+  // Once all have answered, those with nothing to report leave together, and the rest close up.
+  if (!dashboard.editing) {
+    Promise.all(made.map((m) => m.loading)).then(() => {
+      if (run !== dashboard.run || dashboard.editing) return;
+      const want = shownCards();
+      if (want.length !== dashboard.shown.length || want.some((card, i) => card !== dashboard.shown[i])) placeCards();
+      else showAllClear();
+    });
+  }
 }
 
-/** How many columns of cards fit the dashboard's width (one on a phone). */
+/** The cards to draw: all of them while customizing, else those with something to report. */
+function shownCards() {
+  return dashboard.editing ? dashboard.cards : dashboard.cards.filter((card) => !dashboard.loaded.get(card.dataset.module)?.empty);
+}
+
+/** "All clear: temporary badges and insurance. Nobody is in the building.": the modules with nothing to report, each a link to its page. */
+function showAllClear() {
+  const quiet = dashboard.editing ? [] : dashboard.cards.filter((card) => !dashboard.shown.includes(card)).map((card) => DASHBOARD_MODULES[card.dataset.module]);
+  const box = $("home-clear");
+  box.hidden = !quiet.length;
+  if (!quiet.length) return;
+  const link = (def, text) => h("a", { href: def.href, text });
+  const clears = quiet.filter((def) => def.clear);
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  for (const [k, v] of Object.entries({ viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": "2.4", "stroke-linecap": "round", "aria-hidden": "true" })) svg.setAttribute(k, v);
+  for (const d of ["M12 2.5a9.5 9.5 0 1 0 0 19 9.5 9.5 0 0 0 0-19z", "m8 12.4 2.7 2.7L16 9.6"]) {
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute("d", d);
+    svg.append(path);
+  }
+  box.replaceChildren(svg, h("span", {},
+    clears.length ? [h("b", { text: "All clear:" }), " ", clears.map((def, i) => [i ? (i === clears.length - 1 ? " and " : ", ") : null, link(def, def.clear)]), ". "] : null,
+    quiet.filter((def) => def.quiet).map((def) => [link(def, def.quiet), " "])));
+}
+
+/**
+ * How many columns the cards are drawn in: as many as fit the dashboard's width (one on a
+ * phone), but two for a few cards, which read better wide. The column with who is in the
+ * building takes a third more than the others.
+ */
 function dashboardColumns() {
   const width = $("home-modules").clientWidth;
-  return Math.max(1, Math.floor((width + DASHBOARD_GAP) / (DASHBOARD_COLUMN_MIN + DASHBOARD_GAP)));
+  const cards = shownCards();
+  const share = !dashboard.editing && cards.some((card) => card.classList.contains("lead")) ? DASHBOARD_LEAD - 1 : 0;
+  let n = Math.max(1, Math.floor((width + DASHBOARD_GAP) / (DASHBOARD_COLUMN_MIN + DASHBOARD_GAP)));
+  while (n > 1 && (width - DASHBOARD_GAP * (n - 1)) / (n + share) < DASHBOARD_COLUMN_MIN) n -= 1;
+  return dashboard.editing ? n : Math.min(n, cards.length > 4 ? n : 2, Math.max(1, cards.length));
 }
 
 /**
@@ -506,9 +600,12 @@ function placeCards() {
   const box = $("home-modules");
   const n = dashboardColumns();
   const columns = Array.from({ length: n }, () => h("div", { class: "dash-column" }));
-  dashboard.cards.forEach((card, i) => columns[i % n].append(card));
-  box.style.gridTemplateColumns = `repeat(${n}, minmax(0, 1fr))`;
+  dashboard.shown = shownCards();
+  dashboard.shown.forEach((card, i) => columns[i % n].append(card));
+  const lead = dashboard.shown.findIndex((card) => card.classList.contains("lead"));
+  box.style.gridTemplateColumns = columns.map((_, i) => `minmax(0, ${n > 1 && lead >= 0 && lead % n === i ? DASHBOARD_LEAD : 1}fr)`).join(" ");
   box.replaceChildren(...columns);
+  showAllClear();
   dashboard.columns = n;
   markCardEnds();
 }

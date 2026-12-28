@@ -37,7 +37,8 @@ function showInvoices() {
 async function loadInvoices() {
   const table = $("invoices-table");
   const head = ["Invoice", "Company", "For", "Date", "Due", "Total", "Balance", "State"];
-  table.tHead.replaceChildren(h("tr", {}, head.map((t) => h("th", { text: t }))));
+  table.tHead.replaceChildren(h("tr", {}, headCells(head, ["Total", "Balance"])));
+  showFilterCounts();
   let invoices;
   try {
     ({ invoices } = await api(`/api/invoices?${new URLSearchParams({ state: $("invoices-state").value, q: $("invoices-search").value.trim(), ...($("invoices-period").value ? { period: $("invoices-period").value } : {}) })}`));
@@ -46,20 +47,22 @@ async function loadInvoices() {
     return;
   }
   const owed = invoices.reduce((n, i) => n + (i.balance || 0), 0);
-  $("invoices-total").textContent = invoices.length ? `${invoices.length} invoice${invoices.length === 1 ? "" : "s"}${owed ? `, ${fmtMoney(owed)} owed` : ""}.` : "";
+  const late = invoices.reduce((n, i) => n + (i.state === "overdue" ? i.balance || 0 : 0), 0);
+  // What the invoices listed come to: what is still to be paid, and how much of that is late.
+  setTitleNote("invoices-total", owed ? `${fmtMoney(owed)} unpaid${late ? `, ${late === owed ? "all" : fmtMoney(late)} of it overdue` : ""}` : invoices.length ? countText(invoices.length, "invoice") : "");
   if (!invoices.length) {
     clear(table.tBodies[0]).append(emptyRow(head.length, canEditFinance() ? "No invoices here. Invoice a month to draft them from rent and charges." : "No invoices here."));
     return;
   }
   clear(table.tBodies[0]).append(...invoices.map((i) => {
     const row = h("tr", { class: `clickable${i.state === "void" ? " inactive" : ""}` },
-      h("td", {}, h("strong", { class: i.number ? "mono" : "", text: i.number || "Draft" })),
+      h("td", {}, rowLink(`#invoice/${i.id}`, i.number || "Draft")),
       h("td", { text: i.companyName }),
       h("td", { class: "small-text", text: i.period ? monthText(i.period) : "" }),
       h("td", { class: "nowrap small-text", text: dateText(i.issueDate) }),
       h("td", { class: "nowrap small-text", text: dateText(i.dueDate) }),
-      h("td", { class: "nowrap", text: fmtMoney(i.total) }),
-      h("td", { class: "nowrap", text: i.status === "issued" ? fmtMoney(i.balance) : "" }),
+      h("td", { class: "num", text: fmtMoney(i.total) }),
+      h("td", { class: "num" }, i.status === "issued" ? h("strong", { text: fmtMoney(i.balance) }) : ""),
       h("td", {}, stateBadge(i), i.qboId ? h("span", { class: "badge muted", title: "Sent to QuickBooks", text: "QB" }) : null));
     row.addEventListener("click", () => { location.hash = `#invoice/${i.id}`; });
     return row;
@@ -124,7 +127,7 @@ async function openInvoice(id) {
     ({ invoice: inv } = await api(`/api/invoices/${id}`));
   } catch (error) {
     toast(error.message, "error");
-    if (location.hash.startsWith("#invoice/")) history.back();
+    leaveRecord("invoice", "#invoices");
     return;
   }
   const edit = canEditFinance();
@@ -225,7 +228,7 @@ async function openInvoice(id) {
     toast(error.message, "error");
     return again();
   }
-  if (location.hash.startsWith("#invoice/")) history.back();
+  leaveRecord("invoice", "#invoices");
   return null;
 }
 
@@ -329,20 +332,21 @@ async function showBalances() {
     return;
   }
   const cols = [["current", "Not due yet"], ["d30", "1–30 days"], ["d60", "31–60"], ["d90", "61–90"], ["over90", "Over 90"], ["total", "Owed"]];
-  const cell = (n, k) => h("td", { class: `nowrap${k === "total" ? "" : " small-text"}${n && ["d60", "d90", "over90"].includes(k) ? " bad-text" : ""}`, text: n ? fmtMoney(n) : "" });
+  const cell = (n, k) => h("td", { class: `num${n && ["d60", "d90", "over90"].includes(k) ? " bad-text" : ""}`, text: n ? fmtMoney(n) : "" });
   body.replaceChildren(
     h("p", { class: "muted", text: `What each company owes on issued invoices, by how far past due, as of ${dateText(data.asOf)}.` }),
     data.companies.length ? h("div", { class: "table-wrap" }, h("table", { class: "table" },
-      h("thead", {}, h("tr", {}, ["Company", "Invoices", ...cols.map(([, t]) => t)].map((t) => h("th", { text: t })))),
+      h("thead", {}, h("tr", {}, headCells(["Company", "Invoices", ...cols.map(([, t]) => t)], ["Invoices", ...cols.map(([, t]) => t)]))),
       h("tbody", {},
         data.companies.map((c) => {
-          const row = h("tr", { class: "clickable" }, h("td", {}, h("strong", { text: c.companyName })), h("td", { class: "small-text", text: String(c.invoices) }), cols.map(([k]) => cell(c[k], k)));
-          row.addEventListener("click", () => {
+          const open = () => {
             $("invoices-search").value = c.companyName;
             $("invoices-state").value = "unpaid";
             $("invoices-period").value = "";
             location.hash = "#invoices";
-          });
+          };
+          const row = h("tr", { class: "clickable" }, h("td", {}, rowLink(open, c.companyName)), h("td", { class: "num", text: String(c.invoices) }), cols.map(([k]) => cell(c[k], k)));
+          row.addEventListener("click", open);
           return row;
         }),
         h("tr", { class: "total-row" }, h("td", {}, h("strong", { text: "Total" })), h("td", {}), cols.map(([k]) => cell(data.totals[k], k)))))) : h("div", { class: "placeholder", text: "Nobody owes anything." }));
@@ -361,7 +365,7 @@ function showPayments() {
 async function loadPayments() {
   const table = $("payments-table");
   const head = ["Received", "Company", "Invoice", "Amount", "Method", "Reference", ""];
-  table.tHead.replaceChildren(h("tr", {}, head.map((t) => h("th", { text: t }))));
+  table.tHead.replaceChildren(h("tr", {}, headCells(head, ["Amount"])));
   let payments;
   try {
     ({ payments } = await api(`/api/payments?${new URLSearchParams({ ...($("payments-from").value ? { from: $("payments-from").value } : {}), ...($("payments-to").value ? { to: $("payments-to").value } : {}) })}`));
@@ -369,7 +373,7 @@ async function loadPayments() {
     clear(table.tBodies[0]).append(emptyRow(head.length, error.message));
     return;
   }
-  $("payments-total").textContent = payments.length ? `${payments.length} payment${payments.length === 1 ? "" : "s"}, ${fmtMoney(payments.reduce((n, p) => n + p.amount, 0))}.` : "";
+  setTitleNote("payments-total", payments.length ? `${countText(payments.length, "payment")}, ${fmtMoney(payments.reduce((n, p) => n + p.amount, 0))}` : "");
   if (!payments.length) {
     clear(table.tBodies[0]).append(emptyRow(head.length, "No payments between those dates."));
     return;
@@ -378,8 +382,8 @@ async function loadPayments() {
     const row = h("tr", { class: "clickable" },
       h("td", { class: "nowrap small-text", text: dateText(p.date) }),
       h("td", { text: p.companyName }),
-      h("td", { class: "mono small-text", text: p.invoiceNumber }),
-      h("td", { class: "nowrap", text: fmtMoney(p.amount) }),
+      h("td", {}, rowLink(`#invoice/${p.invoiceId}`, p.invoiceNumber || "Invoice")),
+      h("td", { class: "num", text: fmtMoney(p.amount) }),
       h("td", { class: "small-text", text: p.method }),
       h("td", { class: "small-text", text: p.reference || "" }),
       h("td", { class: "muted small-text", text: p.source === "quickbooks" ? "From QuickBooks" : "" }));
@@ -396,7 +400,7 @@ async function showFinanceSettings() {
   const back = new URLSearchParams(location.hash.split("?")[1] || "");
   if (back.get("qbo") === "connected") toast("QuickBooks is connected.");
   if (back.get("qbo_error")) toast(back.get("qbo_error"), "error");
-  if (back.toString()) history.replaceState(null, "", "#finance-settings");
+  if (back.toString()) replaceAddress("#finance-settings");
   let s;
   let qbo;
   try {

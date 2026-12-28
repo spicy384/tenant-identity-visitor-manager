@@ -54,6 +54,7 @@ async function loadInsurance() {
     clear(table.tBodies[0]).append(emptyRow(head.length, error.message));
     return;
   }
+  setTitleNote("insurance-note", companies.length ? countText(companies.length, "company", "companies") : "");
   if (!companies.length) {
     clear(table.tBodies[0]).append(emptyRow(head.length, $("insurance-status").value === "attention" ? "Every company's insurance is current." : "No companies here."));
     return;
@@ -61,7 +62,7 @@ async function loadInsurance() {
   clear(table.tBodies[0]).append(...companies.map((c) => {
     const cert = c.certificate;
     const row = h("tr", { class: "clickable" },
-      h("td", {}, h("strong", { text: c.companyName }), c.hasOffice ? null : h("span", { class: "muted small-text", text: " no office now" })),
+      h("td", {}, rowLink(`#company/${c.companyId}`, c.companyName), c.hasOffice ? null : h("span", { class: "muted small-text", text: " no office now" })),
       h("td", {}, coverBadge(c.status, cert)),
       h("td", { class: "nowrap small-text", text: cert ? dateText(cert.expiresOn) : "" }),
       h("td", { class: "small-text", text: cert?.insurer || "" }),
@@ -84,7 +85,7 @@ function companyInsurancePanel(company) {
       // Older certificates stay as history, greyed.
       const row = h("tr", { class: [editor ? "clickable" : "", i > 0 ? "inactive" : ""].join(" ").trim() || null },
         h("td", {}, i > 0 && c.status === "expired" ? h("span", { class: "badge muted", text: "Replaced" }) : coverBadge(c.status, c)),
-        h("td", { class: "nowrap", text: dateText(c.expiresOn) }),
+        h("td", { class: "nowrap" }, editor ? rowLink(() => open(c), dateText(c.expiresOn)) : dateText(c.expiresOn)),
         h("td", { text: c.insurer || "" }),
         h("td", { class: "small-text", text: c.coverage || "" }),
         h("td", { class: "small-text" }, certificateLink(c) || h("span", { class: "muted", text: "No copy" })));

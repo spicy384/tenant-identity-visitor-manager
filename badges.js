@@ -224,17 +224,23 @@ function createBadges({ db, clearance, now = Date.now }) {
       WHERE a.holder_kind = ? AND a.holder_id = ? ORDER BY a.returned_at IS NOT NULL, a.assigned_at DESC LIMIT ?`).all(kind, holderId, limit).map(assignmentRow);
   }
 
-  /** The badges each of these people holds now: Map(personId -> [{ id, label, temporary }]), theirs before any lent for the day. */
-  function heldByPeople(ids) {
+  /** The badges each of these people (or, with kind "visitor", visitors) holds now: Map(holderId -> [{ id, label, temporary }]), theirs before any lent for the day. */
+  function heldByPeople(ids, kind = "person") {
     const out = new Map();
     if (!ids.length) return out;
     const rows = raw.prepare(`SELECT a.holder_id, a.temporary, b.id, b.number, b.facility_code FROM badge_assignments a JOIN badges b ON b.id = a.badge_id
-      WHERE a.holder_kind = 'person' AND a.returned_at IS NULL AND a.holder_id IN (${inList(ids)}) ORDER BY a.temporary, a.assigned_at`).all(...ids);
+      WHERE a.holder_kind = ? AND a.returned_at IS NULL AND a.holder_id IN (${inList(ids)}) ORDER BY a.temporary, a.assigned_at`).all(kind, ...ids);
     for (const r of rows) {
       if (!out.has(r.holder_id)) out.set(r.holder_id, []);
       out.get(r.holder_id).push({ id: r.id, label: badgeLabel(r.facility_code, r.number), temporary: Boolean(r.temporary) });
     }
     return out;
+  }
+
+  /** What picks each of these badges' template image: Map(badgeId -> { type, levelId }). For the server's own use: the level is not for everyone. */
+  function kindsOf(ids) {
+    if (!ids.length) return new Map();
+    return new Map(raw.prepare(`SELECT id, type, clearance_level_id FROM badges WHERE id IN (${inList(ids)})`).all(...ids).map((r) => [r.id, { type: r.type, levelId: r.clearance_level_id }]));
   }
 
   function openForHolder(kind, holderId) {
@@ -846,7 +852,7 @@ function createBadges({ db, clearance, now = Date.now }) {
     return [...out.values()];
   }
 
-  return { list, get, history, temporaryLog, forHolder, openForHolder, heldByPeople, outOfStep, matchHolderLevel, create, createRange, update, remove, holder, refusal, reservedForOther, isReservedFor, clearanceRefusal, availableFor, availableLater, assign, recordForVisit, correctVisitBadge, returnFollowsVisit, takeBack, outForVisit, leftCount, overdueCount, waitingForBadge, waiveVisitBadge, findByNumber, findExact };
+  return { list, get, history, temporaryLog, forHolder, openForHolder, heldByPeople, kindsOf, outOfStep, matchHolderLevel, create, createRange, update, remove, holder, refusal, reservedForOther, isReservedFor, clearanceRefusal, availableFor, availableLater, assign, recordForVisit, correctVisitBadge, returnFollowsVisit, takeBack, outForVisit, leftCount, overdueCount, waitingForBadge, waiveVisitBadge, findByNumber, findExact };
 }
 
 module.exports = { createBadges, TYPES, TYPE_LABELS, STATUSES, FACILITY_CODE_RE, badgeLabel, RECORDED_NOTE };

@@ -14,6 +14,7 @@ async function loadCompanies() {
     list.append(h("li", { class: "empty", text: error.message }));
     return;
   }
+  setTitleNote("companies-note", q ? `${data.total} found` : countText(data.total, "company", "companies"));
   if (!data.companies.length) list.append(h("li", { class: "empty", text: q ? "No companies match." : "No companies yet." }));
   for (const c of data.companies) {
     const where = (c.sites || []).filter((s) => !state.site || String(s.siteId) === String(state.site));
@@ -49,10 +50,10 @@ $("companies-add").addEventListener("click", async () => {
   }
 });
 
-/** The people table's columns: what the person sees of a few useful fields. */
-function peopleColumns(withCompany = false, onBadge = () => {}) {
+/** The people table's columns: what the person sees of a few useful fields. open(p): what their name leads to, an address or a function. */
+function peopleColumns(withCompany, onBadge, open) {
   const visible = new Set(state.schema.person.map((f) => f.key));
-  const cols = [{ label: "Name", cell: (p) => h("strong", { text: personName(p) }) }];
+  const cols = [{ label: "Name", cell: (p) => rowLink(open(p), personName(p)) }];
   if (withCompany) cols.push({ label: "Company", cell: (p) => p.companyName || "" });
   if (canReadBadges()) cols.push({ label: "Badge", cell: (p) => personBadgeCell(p, onBadge) });
   if (visible.has("jobTitle")) cols.push({ label: "Job title", cell: (p) => p.jobTitle || "" });
@@ -65,10 +66,11 @@ function peopleColumns(withCompany = false, onBadge = () => {}) {
 
 /**
  * The people table. With `selection` ({ has(id), set(ids, on) }), each row and the header
- * get a tick box for choosing several (21-bulk.js).
+ * get a tick box for choosing several (21-bulk.js). A row opens its person: at href(p), or by
+ * onOpen(p).
  */
-function peopleTable(people, { withCompany = false, onOpen, onBadge = () => {}, selection = null, empty = "No people yet." } = {}) {
-  const cols = peopleColumns(withCompany, onBadge);
+function peopleTable(people, { withCompany = false, href = null, onOpen = (p) => { location.hash = href(p); }, onBadge = () => {}, selection = null, empty = "No people yet." } = {}) {
+  const cols = peopleColumns(withCompany, onBadge, (p) => (href ? href(p) : () => onOpen(p)));
   const tick = (checked, label, onToggle) => {
     const box = h("input", { type: "checkbox", "aria-label": label });
     box.checked = checked;
@@ -367,7 +369,7 @@ async function openPerson(id, onChange = () => {}) {
       toast(error.message, "error");
     }
   }
-  if (location.hash.startsWith("#person/")) history.back();
+  leaveRecord("person", "#people");
 }
 
 async function editPerson(person, fields) {

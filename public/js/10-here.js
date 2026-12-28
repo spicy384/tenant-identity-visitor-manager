@@ -106,8 +106,9 @@ async function loadHere() {
   const table = $("here-table");
   const allSites = multiSite() && !state.site;
   const showOrg = Boolean(visitorField("organization"));
-  const head = ["Visitor", ...(showOrg ? ["Company"] : []), "Visiting", "Host", ...(allSites ? ["Site"] : []), "Arrived", ""];
-  table.tHead.replaceChildren(h("tr", {}, head.map((t) => h("th", { text: t }))));
+  const head = ["Visitor", ...(showOrg ? ["Company"] : []), "Visiting", "Host", ...(canReadBadges() ? ["Badge"] : []), ...(allSites ? ["Site"] : []), "Arrived", ""];
+  // The evacuation list is printed from this table: names and where they are, not badges or buttons.
+  table.tHead.replaceChildren(h("tr", {}, head.map((t) => h("th", { class: t === "Badge" ? "no-print" : null, text: t }))));
   $("here-title").textContent = `In the building${multiSite() ? `: ${hereSiteName()}` : ""}`;
   let data;
   try {
@@ -117,10 +118,11 @@ async function loadHere() {
     return;
   }
   const rows = data.visits.map((v) => h("tr", {},
-    h("td", {}, h("a", { href: `#visitor/${v.visitorId}`, text: visitorName(v.visitor) }), v.visitor.blocked ? h("span", { class: "badge bad", text: "Blocked" }) : null, v.visitor.verified === false ? h("span", { class: "badge warn no-print", text: "New" }) : null),
+    h("td", {}, rowLink(`#visitor/${v.visitorId}`, visitorName(v.visitor)), v.visitor.blocked ? h("span", { class: "badge bad", text: "Blocked" }) : null, v.visitor.verified === false ? h("span", { class: "badge warn no-print", text: "New" }) : null),
     showOrg ? h("td", { text: v.visitor.organization || "" }) : null,
     h("td", { text: v.companyName || "" }),
     h("td", { text: v.hostName || "" }),
+    canReadBadges() ? h("td", { class: "no-print" }, v.heldBadges?.length ? h("div", { class: "badge-tags" }, v.heldBadges.map((b) => badgeTag(b))) : "") : null,
     allSites ? h("td", { text: v.siteName }) : null,
     h("td", { class: "nowrap" }, new Date(v.checkedInAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }), h("span", { class: "muted small-text no-print", text: ` · ${sinceText(v.checkedInAt)}` })),
     h("td", { class: "no-print" }, h("div", { class: "btn-row" }, canCorrectVisits() ? h("button", { type: "button", class: "link-btn small-text nowrap", text: "Edit entry", onclick: async () => { if (await openVisitEntry(v)) loadHere(); } }) : null, canEditVisitors() ? h("button", { type: "button", class: "secondary small", text: "Check out", onclick: async (e) => {
@@ -134,6 +136,7 @@ async function loadHere() {
       }
     } }) : null))));
   clear(table.tBodies[0]).append(...(rows.length ? rows : [emptyRow(head.length, "Nobody is checked in right now.")]));
+  setTitleNote("here-count", countText(data.total ?? data.visits.length, "visitor"));
   $("here-print-title").textContent = `In the building: ${hereSiteName()} (${data.visits.length} ${data.visits.length === 1 ? "visitor" : "visitors"})`;
   $("here-print-time").textContent = `As of ${new Date().toLocaleString()}`;
   const left = state.config.visits?.badgesLeft || 0;

@@ -70,6 +70,7 @@ async function loadMods() {
   const table = $("mods-table");
   const head = ["MOD", "Company", "Lease", "Covers", "What it does", "Takes effect", "Status", "Changed"];
   table.tHead.replaceChildren(h("tr", {}, head.map((t) => h("th", { text: t }))));
+  showFilterCounts();
   let mods;
   let waiting = 0;
   let mine = 0;
@@ -83,13 +84,14 @@ async function loadMods() {
   $("mods-status").querySelector('option[value="review"]').textContent = waiting ? `In review (${waiting})` : "In review";
   $("mods-status").querySelector('option[value="mine"]').textContent = mine ? `Waiting for my review (${mine})` : "Waiting for my review";
   if (state.site) mods = mods.filter((m) => !m.sites?.length || m.sites.some((s) => String(s.id) === String(state.site)));
+  setTitleNote("mods-note", mods.length ? countText(mods.length, "MOD") : "");
   if (!mods.length) {
     clear(table.tBodies[0]).append(emptyRow(head.length, status === "mine" ? "Nothing is waiting for your review." : canDraftMods() ? "No MODs here. Start one with Create MOD, or from a lease's window." : "No MODs here."));
     return;
   }
   clear(table.tBodies[0]).append(...mods.map((m) => {
     const row = h("tr", { class: "clickable" },
-      h("td", { class: "nowrap" }, h("strong", { text: `MOD ${m.number}` })),
+      h("td", { class: "nowrap" }, rowLink(`#mod/${m.id}`, `MOD ${m.number}`)),
       h("td", { text: m.companyName }),
       h("td", { class: "nowrap small-text", text: m.leaseReference || "" }),
       h("td", {}, modTagBadges(m)),
@@ -138,7 +140,7 @@ function modLeaseTable(mods, open) {
     h("thead", {}, h("tr", {}, ["MOD", "Covers", "What it does", "Takes effect", "Status"].map((t) => h("th", { text: t })))),
     h("tbody", {}, mods.map((m) => {
       const row = h("tr", { class: "clickable" },
-        h("td", { class: "nowrap" }, h("strong", { text: m.number })),
+        h("td", { class: "nowrap" }, rowLink(() => open(m), m.number)),
         h("td", {}, modTagBadges(m)),
         h("td", { class: "small-text", text: m.summary || "Nothing in it yet" }),
         h("td", { class: "nowrap small-text", text: m.effectiveDate ? dateText(m.effectiveDate) : "" }),
@@ -207,7 +209,7 @@ async function openMod(id, onChange = () => {}) {
     ({ mod } = await api(`/api/mods/${id}`));
   } catch (error) {
     toast(error.message, "error");
-    if (location.hash.startsWith("#mod/")) history.back();
+    leaveRecord("mod", "#mods");
     return null;
   }
   const fact = (label, value) => (value === null || value === undefined || value === "" ? null : [h("dt", { text: label }), h("dd", {}, value)]);
@@ -381,7 +383,7 @@ async function openMod(id, onChange = () => {}) {
     toast(error.message, "error");
     return openMod(id, onChange);
   }
-  if (location.hash.startsWith("#mod/")) history.back();
+  leaveRecord("mod", "#mods");
   return null;
 }
 

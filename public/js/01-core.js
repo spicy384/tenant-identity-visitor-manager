@@ -97,7 +97,7 @@ const canManageFields = (entity = null) => {
 function applyBranding(branding) {
   if (!branding) return;
   state.branding = branding;
-  document.title = branding.name;
+  showPageTitle();
   if ($("brand-name")) $("brand-name").textContent = branding.name;
   if ($("auth-sub")) $("auth-sub").textContent = branding.name;
   showBrandLogo();
@@ -317,6 +317,33 @@ function toast(message, kind = "ok") {
 
 // --- dialogs ---------------------------------------------------------------------
 
+// The windows open over the page, the topmost last. Each has abandon(), which puts it away
+// without an answer (going to another page), and typedIn, once something has been typed in it.
+const openWindows = new Set();
+
+/** Puts every open window away, as going to another page does. What they waited for never comes, so nothing they lead to happens. */
+function closeWindows() {
+  for (const dlg of [...openWindows].reverse()) dlg.abandon();
+}
+
+/**
+ * Keeps an open window among openWindows. close(): puts it away. Digits typed or shown in it
+ * are wiped as it goes.
+ */
+function trackWindow(dlg, close) {
+  openWindows.add(dlg);
+  dlg.typedIn = false;
+  dlg.addEventListener("input", (e) => {
+    if (e.target.type !== "search" && e.target.closest("form, .form-grid, .wizard-body, .mod-editor")) dlg.typedIn = true;
+  });
+  dlg.abandon = () => {
+    openWindows.delete(dlg);
+    for (const input of dlg.querySelectorAll(".masked-digits")) input.value = "";
+    for (const out of dlg.querySelectorAll(".digits-out")) out.textContent = "";
+    close();
+  };
+}
+
 /**
  * Closes a dialog the way it came in (it shrinks back, or a sheet slides back down; see
  * styles.css), then takes it out of the page. instant: it's already out of sight.
@@ -427,6 +454,7 @@ function openDialog({ title, body, actions = [{ label: "Close", value: null }], 
     function finish(value, { instant = false } = {}) {
       if (done) return;
       done = true;
+      openWindows.delete(dlg);
       dismissDialog(dlg, { instant });
       resolve(value);
     }
@@ -483,6 +511,11 @@ function openDialog({ title, body, actions = [{ label: "Close", value: null }], 
     dlg.addEventListener("cancel", (e) => { e.preventDefault(); finish(null); });
     dlg.showError = (message) => { error.textContent = message; error.hidden = !message; };
     dlg.finish = finish;
+    trackWindow(dlg, () => {
+      if (done) return;
+      done = true;
+      dismissDialog(dlg);
+    });
     document.body.append(dlg);
     dlg.showModal();
     sheetGesture(dlg, () => finish(null, { instant: true }));
@@ -636,6 +669,57 @@ function formDialog({ title, fields, submitLabel = "Save", onSubmit, extraAction
 }
 
 // --- small shared renderers --------------------------------------------------------
+
+/**
+ * What a row of a table opens, as a link in it: the row takes a click anywhere, and the link
+ * is how the keyboard and a screen reader get there. to: an address (#visitor/5), or a function.
+ */
+function rowLink(to, text) {
+  const own = (e) => e.stopPropagation();
+  if (typeof to === "function") return h("button", { type: "button", class: "row-link", text, onclick: (e) => { own(e); to(); } });
+  return h("a", { class: "row-link", href: to, text, onclick: own });
+}
+
+/** A table's column headings. figures: those over a column of figures, lined up on the right as the figures are. */
+const headCells = (labels, figures = []) => labels.map((t) => h("th", { class: figures.includes(t) ? "num" : null, text: t }));
+
+/** "1 lease", "4 leases": a count, for beside a page's title. */
+const countText = (n, one, many = `${one}s`) => `${Number(n).toLocaleString("en-US")} ${n === 1 ? one : many}`;
+
+/** The count (or other short fact) beside a page's title. */
+function setTitleNote(id, text) {
+  const el = $(id);
+  if (!el) return;
+  el.textContent = text || "";
+  el.hidden = !text;
+}
+
+// The More menu beside a page's buttons (.page-more in index.html): the ones used less often.
+function closePageMenus(except = null) {
+  for (const wrap of document.querySelectorAll(".page-more")) {
+    if (wrap === except) continue;
+    wrap.querySelector(".action-menu").hidden = true;
+    wrap.querySelector("[aria-expanded]").setAttribute("aria-expanded", "false");
+  }
+}
+document.addEventListener("click", (e) => {
+  const wrap = e.target.closest(".page-more");
+  const toggle = e.target.closest(".page-more > [aria-expanded]");
+  // A choice made in the menu, or a click elsewhere, closes it.
+  if (!toggle) return closePageMenus();
+  closePageMenus(wrap);
+  const menu = wrap.querySelector(".action-menu");
+  menu.hidden = !menu.hidden;
+  toggle.setAttribute("aria-expanded", String(!menu.hidden));
+  if (!menu.hidden) [...menu.children].find((el) => !el.hidden)?.focus();
+  return null;
+});
+document.addEventListener("keydown", (e) => {
+  const wrap = e.key === "Escape" ? e.target.closest?.(".page-more") : null;
+  if (!wrap || wrap.querySelector(".action-menu").hidden) return;
+  closePageMenus();
+  wrap.querySelector("[aria-expanded]").focus();
+});
 
 /** The shape of content still loading, in place of the word. */
 function skeletonLines() {

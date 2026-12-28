@@ -22,9 +22,11 @@
   --danger-hover: #b91c1c;
   --danger-soft: #fef2f2;
   --danger-fg: #ffffff;
-  --success: #059669;
+  --danger-ink: #b91c1c; /* red words on --danger-soft */
+  --success: #047857;
   --success-soft: #ecfdf5;
   --warn: #b45309;
+  --warn-fg: #ffffff;
   --warn-soft: #fffbeb;
   --secondary-bg: #eef2f7;
   --secondary-hover: #e2e8f0;
@@ -61,9 +63,11 @@
   --danger-hover: #fca5a5;
   --danger-soft: #2d1e1c;
   --danger-fg: #260a0c;
+  --danger-ink: #fca5a5;
   --success: #34d399;
   --success-soft: #1a2a23;
   --warn: #fbbf24;
+  --warn-fg: #221a05;
   --warn-soft: #2c2516;
   --secondary-bg: #2b2927;
   --secondary-hover: #36332f;
@@ -190,7 +194,7 @@ button.visit-comment:hover { background: var(--primary-soft); }
 .visit-history td:nth-child(4) { white-space: nowrap; }
 .visit-history td:nth-child(2), .visit-history td:nth-child(3) { min-width: 8rem; }
 .badge-return-ask { font-size: 1.05rem; }
-.badge.bad { background: var(--danger-soft); color: var(--danger); }
+.badge.bad { background: var(--danger-soft); color: var(--danger-ink); }
 .badge.muted { background: var(--surface-3); color: var(--text-muted); }
 td > .badge:first-child, .line-actions .badge, .card-actions .badge { margin-left: 0; }
 .pill { display: inline-block; min-width: 20px; padding: 0 7px; border-radius: 999px; background: var(--secondary-bg); color: var(--text-muted); font-size: 0.75rem; font-weight: 700; text-align: center; line-height: 20px; }
@@ -272,7 +276,7 @@ main { max-width: 1280px; margin: 0 auto; padding: 18px max(16px, env(safe-area-
 .table { width: 100%; border-collapse: collapse; background: var(--surface); }
 .view > .table-wrap { border: 1px solid var(--border); box-shadow: var(--shadow-sm); }
 .table th { text-align: left; font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); padding: 10px 12px; border-bottom: 1px solid var(--border); background: var(--surface-2); white-space: nowrap; }
-.table td { padding: 10px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
+.table td { padding: 10px 12px; border-bottom: 1px solid var(--border); vertical-align: middle; }
 .table.compact td, .table.compact th { padding: 8px 10px; }
 .table tr:last-child td { border-bottom: none; }
 .table tr.clickable { cursor: pointer; }
@@ -287,8 +291,8 @@ main { max-width: 1280px; margin: 0 auto; padding: 18px max(16px, env(safe-area-
 /* ============================================================
    Tenants: list and detail
    ============================================================ */
-.split { display: grid; grid-template-columns: 320px 1fr; gap: 16px; align-items: start; }
-@media (max-width: 860px) { .split { grid-template-columns: 1fr; } }
+.split { display: grid; grid-template-columns: 320px minmax(0, 1fr); gap: 16px; align-items: start; }
+@media (max-width: 860px) { .split { grid-template-columns: minmax(0, 1fr); } }
 .split-list { position: sticky; top: 80px; max-height: calc(100vh - 100px); display: flex; flex-direction: column; }
 @media (max-width: 860px) { .split-list { position: static; max-height: 360px; } }
 .split-detail .panel + .panel { margin-top: 16px; }
@@ -430,7 +434,7 @@ dialog::backdrop { background: rgba(15, 23, 42, 0.5); }
 .detail h4 { margin: 18px 0 6px; }
 .print-only { display: none; }
 @media print {
-  .chrome, .app-header, .app-footer, .badge-alerts, .update-bar, .no-print, .pager, dialog, .toast { display: none !important; }
+  .chrome, .app-header, .app-footer, .badge-wait, .update-bar, .no-print, .pager, dialog, .toast { display: none !important; }
   /* SSN digits are only ever on screen in the validation window; never on paper, whatever is open. */
   .masked-digits, .digits-out { display: none !important; }
   .print-only { display: block; }
@@ -440,7 +444,7 @@ dialog::backdrop { background: rgba(15, 23, 42, 0.5); }
     --bg: #fff !important; --surface: #fff !important; --surface-2: #fff !important; --surface-3: #f1f5f9 !important;
     --border: #999 !important; --border-strong: #666 !important; --text: #000 !important; --text-muted: #444 !important;
     --primary: #1d4ed8 !important; --primary-soft: #fff !important; --secondary-bg: #fff !important; --secondary-text: #000 !important;
-    --danger: #b91c1c !important; --danger-soft: #fff !important; --success: #047857 !important; --success-soft: #fff !important; --warn: #92400e !important; --warn-soft: #fff !important;
+    --danger: #b91c1c !important; --danger-ink: #b91c1c !important; --danger-soft: #fff !important; --success: #047857 !important; --success-soft: #fff !important; --warn: #92400e !important; --warn-soft: #fff !important;
   }
   body, main { background: #fff; color: #000; }
   .view[hidden] { display: none !important; }
@@ -478,8 +482,6 @@ input.narrow { width: 7ch; flex: 0 0 auto; }
 .badge-suggest { margin: 0; display: flex; flex-direction: column; align-items: center; gap: 4px; }
 /* No image set for that kind of badge yet: a blank badge in its place, so there is always one to see. */
 .badge-template-large.empty { width: 150px; height: 210px; display: grid; place-items: center; padding: 12px; text-align: center; border-style: dashed; border-color: var(--border-strong); color: var(--text-muted); font-size: 0.8rem; }
-.badge-find { margin: 0; }
-.badge-find .badge-pick-list { max-height: 200px; }
 /* One that can't be given (with someone, lost, retired, expired): listed, marked, not to be picked. */
 .badge-pick-row.is-unavailable { cursor: not-allowed; }
 .badge-pick-row.is-unavailable:hover { background: none; }
@@ -498,17 +500,12 @@ input[type="radio"] { width: 20px; height: 20px; min-height: 0; margin: 0; paddi
 .badge-pick-row { flex-direction: row; font-weight: 500; }
 .template-choice { font-weight: 500; }
 
-/* Kiosk visitors waiting for a badge */
-.badge-alerts { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; }
-.badge-alert { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 10px 14px; border: 1px solid var(--warn); border-left-width: 4px; background: var(--warn-soft); border-radius: var(--radius-sm); }
-.badge-alert-text { flex: 1; min-width: 220px; }
-
 /* ============================================================
    Sections and pages, the site switcher, Settings, Home
    ============================================================ */
 a.brand { color: inherit; }
 a.brand:hover { text-decoration: none; }
-.pill.attention { background: var(--warn); color: #fff; }
+.pill.attention { background: var(--warn); color: var(--warn-fg); }
 
 /* The pages of the chosen section, under the header */
 .subnav { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; padding: 6px max(16px, env(safe-area-inset-left)); background: var(--surface-2); border-bottom: 1px solid var(--border); justify-content: center; }
@@ -546,8 +543,6 @@ a.brand:hover { text-decoration: none; }
 }
 
 /* Home */
-.page-title { margin: 0 0 6px; font-size: 1.3rem; }
-.dashboard-head { align-items: flex-end; }
 /* Over the cards below it (its results hang over them), under the header and its menus. */
 .home-search { position: relative; z-index: 10; margin-bottom: 14px; }
 .home-search input { width: 100%; }
@@ -590,7 +585,7 @@ a.dash-row:hover, .dash-add-row:hover, .dash-row.is-clickable:hover { background
 /* The app's name gives way to the sections on narrower screens (the logo still goes Home,
    and the site button shows where you are). */
 @media (max-width: 1180px) { .brand-text { display: none; } }
-@media (max-width: 600px) { .site-button { max-width: 150px; } .user-chip { display: none; } }
+@media (max-width: 600px) { .site-button { max-width: 150px; } }
 .link-btn:disabled { opacity: 0.35; cursor: default; text-decoration: none; }
 
 /* Importing: matching a file's columns to fields */
@@ -832,8 +827,10 @@ input[type="color"] { width: 64px; min-height: 36px; padding: 2px; cursor: point
 
 /* Security's mail (26-security-mail.js): unread in bold, an alarm's steps, a guard report's cards */
 a.button-link:hover { text-decoration: none; }
-.mail-row.is-unread td { font-weight: 700; }
-.mail-row.is-unread td .muted { font-weight: 500; }
+.mail-row.is-unread td { font-weight: 500; }
+.mail-row.is-unread td .row-link { font-weight: 700; }
+.mail-row.is-unread td .muted { font-weight: 400; }
+.mail-row:not(.is-unread) .row-link { font-weight: 500; }
 .mail-dot-cell { width: 18px; padding-right: 0 !important; }
 .mail-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--primary); }
 .mail-banner-title { font-size: 1.35rem; font-weight: 700; }
@@ -874,11 +871,18 @@ a.button-link:hover { text-decoration: none; }
 .checkin-done .tick { font-size: 3rem; color: var(--success); line-height: 1; }
 
 /* --- check-ins waiting on the desk: bright, so they aren't missed --- */
-.badge-alerts-head { font-size: 0.95rem; color: #7c2d12; }
-.badge-alert.stage-id, .badge-alert.stage-badge { border-left: 6px solid #f97316; }
+.badge-wait { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin: 0 0 18px; padding: 7px 8px 7px 14px; border-radius: var(--radius); background: #f97316; color: #1f0d02; }
+.badge-wait > strong { font-size: 1rem; }
+.badge-wait button { min-height: 34px; padding: 0 12px; background: #ffffff; color: #1f0d02; font-size: 0.88rem; font-weight: 500; }
+.badge-wait button:hover { background: #fff3e8; }
+.badge-wait button b { font-weight: 700; }
+.badge-wait .wait-who { display: inline-flex; align-items: baseline; gap: 8px; text-align: left; }
+.badge-wait .wait-one { gap: 10px; }
+.badge-wait button u { text-underline-offset: 3px; }
+.badge-wait .wait-toggle { display: none; margin-left: auto; }
+.badge-wait .wait-extra { display: none; }
 .checkin-row.stage-id .dash-row, .checkin-row.stage-badge .dash-row { background: #fff7ed; border-left: 4px solid #f97316; }
 :root[data-appearance="dark"] .checkin-row.stage-id .dash-row, :root[data-appearance="dark"] .checkin-row.stage-badge .dash-row { background: #3a2412; }
-:root[data-appearance="dark"] .badge-alerts-head { color: #fdba74; }
 .wizard-step-link { background: none; border: 0; padding: 0; font: inherit; color: var(--primary); cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
 
 /* --- the sign-in card with Microsoft sign-in up front (02-auth.js) --- */
@@ -1143,6 +1147,155 @@ dialog.dialog.is-closing::backdrop { opacity: 0; }
   .table.phone-cards tr:has(> td.pick-cell) { padding-right: 52px; }
   .table.phone-cards tr.time-changed { box-shadow: inset 3px 0 0 var(--warn); }
   .table.phone-cards tr.time-changed > td:first-child { box-shadow: none; }
+}
+
+/* ============================================================
+   Pages: a title with its count, one main button, quiet rows
+   ============================================================ */
+.title-row { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 12px; margin: 0 0 14px; }
+.page-title { margin: 0; font-size: 1.6rem; letter-spacing: -0.02em; }
+.title-note { padding-top: 5px; font-variant-numeric: tabular-nums; }
+.title-row > .btn-row { margin-left: auto; }
+.dashboard-head { align-items: center; }
+
+/* One size of text in a list's cells; only a second line under something is smaller. */
+.table td.small-text { font-size: inherit; }
+.table td.num, .table th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+/* The buttons used less often wait in a More menu, opening down from its button. */
+.page-more { position: relative; }
+.page-more:not(:has(> .action-menu > :not([hidden]))) { display: none; }
+.page-more .action-menu { left: auto; right: 0; top: calc(100% + 6px); bottom: auto; transform-origin: top right; }
+.page-more .site-option { white-space: nowrap; }
+
+/* A row's name, number or date is a link: how the keyboard reaches what a click on the row opens. */
+.row-link { min-height: 0; padding: 0; border: 0; background: none; color: var(--text); font: inherit; font-weight: 600; text-align: left; text-decoration: underline; text-decoration-color: var(--border-strong); text-underline-offset: 3px; cursor: pointer; }
+.row-link:hover { background: none; color: var(--primary); text-decoration-color: currentColor; }
+/* What can be done in a row: outlined, so the page's one main button stays the main one. */
+button.do { background: var(--surface); color: var(--primary); border-color: var(--border-strong); }
+button.do:hover { background: var(--primary-soft); }
+.table .link-btn { min-height: 28px; padding: 0; }
+.table .btn-row { flex-wrap: nowrap; }
+
+/* A badge: the blank template uploaded for its kind and level, with its number beside or under it. */
+.badge-tag { display: inline-flex; align-items: center; gap: 9px; vertical-align: middle; color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.badge-tag .badge-thumb { height: 44px; max-width: 72px; background: none; }
+.badge-tag.under { flex-direction: column; gap: 3px; font-size: 0.82rem; line-height: 1.2; text-align: center; }
+a.badge-link { color: inherit; text-decoration: none; }
+a.badge-link .badge-tag > span { text-decoration: underline; text-decoration-color: var(--border-strong); text-underline-offset: 3px; }
+a.badge-link:hover .badge-tag > span { color: var(--primary); text-decoration-color: currentColor; }
+.badge-tags { display: inline-flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; }
+
+/* Home */
+.dash-card.lead .dash-row { padding: 9px 0; }
+/* Who they came to see is what the desk is asked: it wraps rather than being cut off. */
+.dash-card.lead .dash-row-main > * { overflow: visible; white-space: normal; }
+.dash-with-badge { display: flex; align-items: center; gap: 14px; min-width: 0; }
+.badge-tag .badge-thumb { min-width: 28px; }
+.dash-when { color: var(--text-muted); font-size: 0.85rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.dash-event { display: flex; align-items: baseline; gap: 10px; margin-top: 10px; padding: 6px 10px; border-radius: var(--radius-sm); background: var(--surface-3); color: var(--text-muted); font-size: 0.875rem; font-weight: 500; }
+.dash-event:first-child { margin-top: 0; }
+.dash-event time { flex: none; min-width: 72px; font-variant-numeric: tabular-nums; }
+.dash-event span { font-weight: 400; }
+.dash-event + .dash-list { padding-left: 10px; }
+.all-clear { display: flex; align-items: center; gap: 10px; margin-top: 16px; padding: 12px 16px; border: 1px solid var(--border); border-radius: var(--radius); color: var(--text-muted); font-size: 0.9rem; }
+.all-clear svg { flex: none; width: 20px; height: 20px; color: var(--success); }
+.all-clear b { color: var(--text); }
+.all-clear a { color: inherit; text-decoration: underline; text-decoration-color: var(--border-strong); text-underline-offset: 3px; }
+
+/* Filters that would stretch: a month needs only so much room. */
+.toolbar input[type="month"] { flex: 0 1 190px; width: 190px; }
+/* Many filters: the search has a row to itself, and they sit under it. */
+.search-first > input[type="search"] { flex: 1 1 100%; }
+
+/* A panel whose search and dropdowns sit beside its heading. */
+.panel-head.has-tools { flex-wrap: wrap; gap: 10px 16px; justify-content: flex-start; }
+.has-tools > h3 { display: flex; flex: 0 0 auto; align-items: center; gap: 8px; margin: 0; }
+.has-tools > .toolbar { display: flex; flex: 1 1 380px; justify-content: flex-end; gap: 8px; margin: 0; }
+.has-tools > .toolbar input[type="search"] { flex: 0 1 350px; min-width: 0; }
+.has-tools > .toolbar select { min-width: 0; }
+
+/* An alarm: how it came out, before how it went. */
+.mail-outcome { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); margin: 0; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-2); overflow: hidden; }
+.mail-outcome > div { padding: 12px 16px; box-shadow: -1px -1px 0 var(--border); }
+.mail-outcome dt { font-size: 0.85rem; color: var(--text-muted); }
+.mail-outcome dd { margin: 0; font-size: 0.9rem; }
+.mail-outcome dt + dd { font-size: 1.1rem; font-weight: 650; }
+.mail-outcome .is-bad { color: var(--danger-ink); }
+.mail-more .facts { margin-top: 12px; }
+
+/* Check-in: which badge they are getting. */
+.wizard-steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin: 0 0 20px; }
+.wizard-steps li { padding: 7px 0 0; border: 0; border-top: 4px solid var(--border-strong); border-radius: 0; background: none; color: var(--text-muted); text-align: left; }
+.wizard-steps li::before, .wizard-steps li.done::before { content: none; }
+.wizard-steps li.done { border-color: var(--primary); color: var(--text); }
+.wizard-steps li.current { border-color: var(--primary); background: none; color: var(--text); font-weight: 700; }
+.wizard-steps .wizard-step-link { min-height: 0; color: inherit; text-decoration-color: var(--border-strong); text-underline-offset: 3px; text-align: left; }
+.badge-choose { display: grid; grid-template-columns: minmax(0, 1fr) 200px; gap: 28px; align-items: start; }
+.badge-choose-find { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.badge-choose-find input { flex: 1 1 220px; width: auto; font-size: 1.05rem; }
+.badge-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); grid-auto-rows: max-content; align-items: start; align-content: start; gap: 8px; height: 308px; margin-top: 12px; padding: 8px; overflow-y: auto; overscroll-behavior: contain; border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.badge-grid [hidden] { display: none; }
+.badge-grid button { display: grid; place-items: center; min-height: 52px; padding: 8px 4px 6px; border: 1px solid var(--border); background: var(--surface-2); }
+.badge-grid button:hover { border-color: var(--border-strong); background: var(--surface-3); }
+.badge-grid button[aria-pressed="true"] { padding: 7px 3px 5px; border: 2px solid var(--primary); background: var(--primary-soft); }
+.badge-grid .badge-thumb { height: 66px; max-width: 64px; border-radius: 4px; }
+.badge-grid .badge-tag { white-space: normal; overflow-wrap: anywhere; }
+.badge-grid .badge-off { display: grid; place-items: center; align-content: start; gap: 2px; padding: 8px 4px 6px; color: var(--text-muted); font-size: 0.75rem; text-align: center; cursor: not-allowed; }
+.badge-grid .badge-off .badge-tag { opacity: 0.5; }
+.badge-grid > p { grid-column: 1 / -1; margin: 8px; }
+.badge-choose figure { display: grid; justify-items: center; gap: 10px; margin: 0; }
+.badge-choose figure .badge-template-large { width: auto; max-width: 180px; max-height: 236px; }
+.badge-choose figcaption { color: var(--text-muted); text-align: center; }
+.badge-choose figcaption.is-chosen { color: var(--text); font-size: 2rem; font-weight: 700; line-height: 1.1; letter-spacing: -0.01em; overflow-wrap: anywhere; }
+.badge-note { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 12px; margin: 0 0 14px; }
+.badge-note p { margin: 0; }
+
+/* The account button on a phone: initials in a circle, for the name, the light or dark switch and Sign out. */
+.user-initials { display: none; }
+
+@media (max-width: 640px) {
+  .title-row > .page-title { font-size: 1.4rem; }
+  .title-row > .btn-row { flex: 1 1 100%; margin-left: 0; }
+  /* Home: what the desk does most comes first, then the rest beneath it. */
+  .dashboard-head > .btn-row > .primary { order: -1; }
+  .title-row > .btn-row:has(> :only-child) { flex: 0 0 auto; margin-left: auto; }
+  .page-more .action-menu { left: 0; right: auto; transform-origin: top left; }
+  .has-tools > .toolbar { flex: 1 1 100%; justify-content: flex-start; }
+  .has-tools > .toolbar input[type="search"] { flex: 1 1 100%; }
+  .toolbar input[type="month"] { flex: 1 1 100%; }
+
+  .badge-wait { flex-wrap: nowrap; }
+  .badge-wait .wait-toggle { display: inline-flex; }
+  .badge-wait .wait-one, .badge-wait .wait-more { display: none; }
+  .badge-wait.is-open { flex-wrap: wrap; }
+  .badge-wait.is-open .wait-one { display: inline-flex; flex: 1 1 100%; justify-content: space-between; }
+  .badge-wait .wait-where { display: none; }
+  .badge-wait .wait-one { min-width: 0; }
+  .badge-wait .wait-who { flex-direction: column; gap: 0; padding: 5px 0; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+  .badge-wait .wait-one u { white-space: nowrap; }
+
+  .table.phone-cards tfoot, .table.phone-cards tfoot tr { display: block; }
+  .table.phone-cards td.num { text-align: left; }
+  .table.phone-cards .btn-row { flex-wrap: wrap; }
+  .table.phone-cards td.mail-dot-cell { position: absolute; left: 10px; top: 14px; width: auto; padding: 0; }
+  .table.phone-cards tr:has(> td.mail-dot-cell > .mail-dot) { padding-left: 28px; }
+
+  .badge-choose { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .badge-choose figure { order: -1; grid-template-columns: auto 1fr; justify-items: start; align-items: center; }
+  .badge-choose figure .badge-template-large { width: auto; height: 84px; max-width: 80px; padding: 4px; font-size: 0.6rem; }
+  .badge-choose figure .badge-template-large.empty { width: 56px; }
+  .badge-choose figcaption { text-align: left; }
+  .badge-grid { height: 270px; }
+}
+@media (max-width: 600px) {
+  .user-chip { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; background: var(--secondary-bg); color: var(--secondary-text); }
+  .user-chip:hover { background: var(--secondary-hover); text-decoration: none; }
+  .user-initials { display: inline; font-size: 0.85rem; }
+  .user-name { display: none; }
+  .header-actions > #theme-button, .header-actions > #logout-btn { display: none; }
+  .dash-when { display: none; }
+  .dash-with-badge .badge-tag { flex-direction: column; gap: 3px; font-size: 0.82rem; line-height: 1.2; }
 }
 
 /* --- asked for less motion: fades only, nothing slides, scales or springs --- */

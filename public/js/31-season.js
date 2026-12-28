@@ -66,7 +66,7 @@ function putSeason() {
   if (!seasonal.scene) {
     seasonal.scene = Season.createScene({
       open: "html, body, main, main > .view, .dashboard, .dash-column, .split, .app-footer, .auth-overlay",
-      words: "main > .view:not([hidden]) :is(.page-title, .toolbar h3, .toolbar-title, .toolbar label, .toolbar .muted, .filter-set label, .tabs, .stack > p.muted), .badge-alerts-head"
+      words: "main > .view:not([hidden]) :is(.page-title, .title-note, .toolbar h3, .toolbar-title, .toolbar label, .toolbar .muted, .filter-set label, .tabs, .stack > p.muted)"
     });
     seasonal.scene.each(drawSeasonPieces);
   }

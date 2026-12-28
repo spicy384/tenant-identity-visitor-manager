@@ -474,7 +474,7 @@ async function overHttp() {
   r = await security.get("/api/me/prefs");
   check("prefs: Security starts with the clearance modules", r.data.dashboard[0] === "clearanceQueue" && r.data.dashboard.includes("rechecks") && r.data.site === null);
   r = await desk.get("/api/me/prefs");
-  check("prefs: front desk with its own, and no clearance modules on offer", r.data.dashboard[0] === "badgeNeeded" && !r.data.available.some((m) => ["clearanceQueue", "rechecks", "debriefed", "validations"].includes(m)));
+  check("prefs: front desk with its own, and no clearance modules on offer", r.data.dashboard[0] === "here" && r.data.available.includes("badgeNeeded") && !r.data.available.some((m) => ["clearanceQueue", "rechecks", "debriefed", "validations"].includes(m)));
   check("prefs: the temporary badges out are on the desk's Home from the start, and Security's", r.data.dashboard.includes("temporaryOut") && r.data.dashboard.indexOf("temporaryOut") === r.data.dashboard.indexOf("badgesOut") + 1
     && (await security.get("/api/me/prefs")).data.dashboard.includes("temporaryOut"));
   check("prefs: a module they may not have is refused", (await desk.put("/api/me/prefs", { dashboard: ["here", "clearanceQueue"] })).status === 403);
@@ -493,7 +493,7 @@ async function overHttp() {
   check("start site: nor anything else", (await desk.put("/api/me/prefs", { startSite: "soon" })).status === 400 && (await desk.put("/api/me/prefs", { startSite: null })).status === 400 && (await desk.put("/api/me/prefs", { startSite: -1 })).status === 400);
   check("start site: back to all of them", (await desk.put("/api/me/prefs", { startSite: "all" })).data.startSite === "all");
   r = await desk.put("/api/me/prefs", { dashboard: null, site: null });
-  check("prefs: back to the defaults", r.data.dashboard[0] === "badgeNeeded" && r.data.site === null);
+  check("prefs: back to the defaults", r.data.dashboard[0] === "here" && r.data.site === null);
   check("prefs: administrators see re-checks but not the queue", (await admin.get("/api/me/prefs")).data.available.includes("rechecks") && !(await admin.get("/api/me/prefs")).data.available.includes("clearanceQueue"));
 
   // --- who keeps the badge stock --------------------------------------------------------------------

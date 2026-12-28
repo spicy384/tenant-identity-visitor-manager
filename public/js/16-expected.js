@@ -63,6 +63,8 @@ async function loadExpected() {
     list.replaceChildren(h("p", { class: "message error", text: error.message }));
     return;
   }
+  const guests = data.events.reduce((n, e) => n + eventGuests(e).length, 0);
+  setTitleNote("expected-note", data.events.length ? `${countText(data.events.length, "event")}, ${countText(guests, "guest")}` : "");
   if (!data.events.length) {
     list.replaceChildren(h("div", { class: "placeholder", text: `No visitor events on ${fmtDate(Date.parse(`${date}T12:00:00`))}${canEditVisitors() ? ". Add one with New event." : "."}` }));
     return;
@@ -143,18 +145,18 @@ function eventPanel(e) {
     h("p", { class: "small-text muted", text: `${guests.length} expected: ${counts.here} here, ${counts.left} left, ${counts.expected} not arrived yet.` }),
     e.includePeople ? h("p", { class: "small-text muted", text: "People need a visitor badge here too. They don't check in: Give badge lends them one for the day." }) : null,
     guests.length
-      ? h("div", { class: "table-wrap" }, h("table", { class: "table compact" },
+      ? h("div", { class: "table-wrap" }, h("table", { class: "table compact phone-cards" },
         h("thead", {}, h("tr", {}, ["Guest", "Company", "Status", ...(canReadBadges() ? ["Badge"] : []), ""].map((t) => h("th", { text: t })))),
         h("tbody", {}, guests.map((g) => (g.personId ? eventPersonRow(e, g, isToday) : h("tr", {},
-          h("td", {}, h("a", { href: guestHref(g), text: `${g.firstName} ${g.lastName}` }), g.blocked ? h("span", { class: "badge bad", text: "Blocked" }) : null),
+          h("td", {}, rowLink(guestHref(g), `${g.firstName} ${g.lastName}`), g.blocked ? h("span", { class: "badge bad", text: "Blocked" }) : null),
           h("td", { text: g.organization || "" }),
           h("td", {}, GUEST_STATUS[g.status](g)),
           canReadBadges() ? h("td", {}, guestBadgeCell(e, g)) : null,
           h("td", {}, canEditVisitors() ? h("div", { class: "btn-row" },
-            g.status === "expected" && isToday ? h("button", { type: "button", class: "primary small", text: "Check in", onclick: () => checkIn(g) }) : null,
+            g.status === "expected" && isToday ? h("button", { type: "button", class: "do small", text: "Check in", onclick: () => checkIn(g) }) : null,
             // Left while the event is still on: they may be back for it.
             g.mayReturn && isToday ? h("button", { type: "button", class: "secondary small", text: "Check in again", onclick: () => checkIn(g) }) : null,
-            g.checkinStage ? h("button", { type: "button", class: "primary small", text: "Finish check-in", onclick: async () => { if (await continueCheckIn(g.visitId)) loadExpected(); } }) : null,
+            g.checkinStage ? h("button", { type: "button", class: "do small", text: "Finish check-in", onclick: async () => { if (await continueCheckIn(g.visitId)) loadExpected(); } }) : null,
             removeGuestButton(e, g, loadExpected)) : null)))))))
       : h("p", { class: "muted", text: "No guests yet." }));
 }
@@ -165,12 +167,12 @@ function eventPersonRow(e, p, isToday) {
   const may = canGiveBadges() && canEditVisitors();
   const give = async () => { if (await giveEventBadge(e, p)) loadExpected(); };
   return h("tr", {},
-    h("td", {}, canReadDirectory() ? h("a", { href: guestHref(p), text: name }) : name, " ", personTag(), p.active ? null : h("span", { class: "badge bad", text: "Inactive" })),
+    h("td", {}, canReadDirectory() ? rowLink(guestHref(p), name) : h("strong", { text: name }), " ", personTag(), p.active ? null : h("span", { class: "badge bad", text: "Inactive" })),
     h("td", { text: p.companyName || "" }),
     h("td", {}, PERSON_STATUS[p.status](p)),
     canReadBadges() ? h("td", {}, guestBadgeCell(e, p)) : null,
     h("td", {}, canEditVisitors() ? h("div", { class: "btn-row" },
-      may && isToday && p.status === "expected" ? h("button", { type: "button", class: "primary small", text: "Give badge", onclick: give }) : null,
+      may && isToday && p.status === "expected" ? h("button", { type: "button", class: "do small", text: "Give badge", onclick: give }) : null,
       may && p.mayReturn ? h("button", { type: "button", class: "secondary small", text: "Give badge again", onclick: give }) : null,
       may && p.status === "here" && p.badge ? h("button", { type: "button", class: "secondary small", text: "Take back badge", onclick: async () => { if (await takeBackBadge(p.badge.id, p.badge.label, name)) loadExpected(); } }) : null,
       removeGuestButton(e, p, loadExpected)) : null));

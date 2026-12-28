@@ -165,10 +165,20 @@ const activeSites = () => state.config.sites.filter((s) => s.active);
 const siteName = (id) => activeSites().find((s) => String(s.id) === String(id))?.name || null;
 const allSitesLabel = () => (state.config.access.sitesLimited ? "All my sites" : "All sites");
 
+/** "Dana Reyes" -> "DR"; "Reyes, Dana" too. For the round button to the account on a phone. */
+function initialsOf(name) {
+  const text = String(name || "").trim();
+  const [last, first] = text.includes(",") ? text.split(",") : [];
+  const words = (first ? `${first} ${last}` : text).split(/[\s._-]+/).filter((w) => /^[\p{L}\p{N}]/u.test(w));
+  return (words.length > 1 ? words[0][0] + words[words.length - 1][0] : (words[0] || "?").slice(0, 2)).toUpperCase();
+}
+
 function applyConfig() {
   const c = state.config;
   $("version").textContent = `Identity and Visitor Manager ${c.version}`;
-  $("current-user").textContent = state.me.displayName || state.me.username;
+  const who = state.me.displayName || state.me.username;
+  $("current-user").replaceChildren(h("span", { class: "user-initials", "aria-hidden": "true", text: initialsOf(who) }), h("span", { class: "user-name", text: who }));
+  $("current-user").setAttribute("aria-label", `Your account: ${who}`);
   for (const el of document.querySelectorAll("[data-admin]")) el.hidden = !isAdmin();
   for (const el of document.querySelectorAll("[data-editor]")) el.hidden = !canEditDirectory();
   for (const el of document.querySelectorAll("[data-visitors]")) el.hidden = !canReadVisitors();
@@ -256,17 +266,35 @@ showThemeButton();
 
 // --- routing ---------------------------------------------------------------------------------------
 
+/** The page's name in the browser tab: "Clearance queue, Security". Never whose record is open: the tab's name stays in the browser's history. */
+function showPageTitle() {
+  const app = state.branding?.name || "Identity and Visitor Manager";
+  const section = SECTIONS.find((s) => s.id === state.section);
+  const page = section?.pages.find((p) => p.view === state.view && (!p.sub || shownPage === `badges/${p.sub}`));
+  document.title = !state.me || !state.view || state.view === "home" ? app
+    : state.view === "account" ? `Your account, ${app}`
+      : page ? `${page.label}, ${section.label}` : `${section?.label || app}${section ? `, ${app}` : ""}`;
+}
+
+let shownPage = null;
+
 function showView(name, sub = null) {
+  const page = `${name}/${name === "badges" ? sub || "all" : ""}`;
+  // Another page starts at its top; the same one (a record closed over it) stays where it was.
+  if (shownPage !== null && page !== shownPage) window.scrollTo({ top: 0, behavior: "instant" });
+  shownPage = page;
   state.view = name;
   state.section = sectionOf(name, sub) || state.section;
   for (const section of document.querySelectorAll("main > .view")) section.hidden = section.id !== `view-${name}`;
   renderSubnav();
+  showPageTitle();
   applySeason();
 }
 
 /** Reads the address and shows what it names. Detail pages open over their list. */
 function route() {
   if (!state.me) return;
+  visited.address = location.hash;
   refreshCounts();
   // Anything after ? is for the page itself (QuickBooks coming back to #finance-settings?qbo=connected).
   const [name, sub] = location.hash.replace(/^#/, "").split("?")[0].split("/");
@@ -306,12 +334,12 @@ function route() {
     return;
   }
   if (name === "alarm" && sub && canReadAlarms()) {
-    if (state.view !== "alarms") { showView("alarms"); showAlarms(); }
+    if (!["alarms", "home"].includes(state.view)) { showView("alarms"); showAlarms(); }
     openAlarm(Number(sub));
     return;
   }
   if (name === "guard-report" && sub && canReadAlarms()) {
-    if (state.view !== "guard-reports") { showView("guard-reports"); showGuardReports(); }
+    if (!["guard-reports", "home"].includes(state.view)) { showView("guard-reports"); showGuardReports(); }
     openGuardReport(Number(sub));
     return;
   }
@@ -352,7 +380,54 @@ function refreshCurrentView() {
   else if (VIEWS[state.view]) VIEWS[state.view]();
 }
 
-window.addEventListener("hashchange", route);
+// --- Back, and links out of a window ---------------------------------------------------------------
+//
+// A record opens in a window over its list, at an address of its own. Going anywhere else (Back,
+// or a link in the window) puts the window away first, so Back closes a record and one never
+// opens on top of another. Each address is numbered as it is visited, so closing a record knows
+// whether its list is the page before it, or it was opened straight from a link.
+
+const visited = { address: location.hash, at: history.state?.ivm || 0, asking: false };
+history.scrollRestoration = "manual";
+if (history.state?.ivm === undefined) history.replaceState({ ivm: 0 }, "");
+
+/** Puts another address in place of this one, without a step for Back. */
+function replaceAddress(address) {
+  history.replaceState({ ivm: visited.at }, "", address);
+  visited.address = location.hash;
+}
+
+/** Leaves a closed record's address (#invoice/9, kind "invoice"): back to the page before it, or to its list when there is none. */
+function leaveRecord(kind, list) {
+  if (!location.hash.startsWith(`#${kind}/`)) return;
+  if (visited.at > 0) history.back();
+  else replaceAddress(list);
+}
+
+async function onNavigate() {
+  if ([...openWindows].some((w) => w.typedIn)) {
+    // Something typed in it would be lost: stay, and ask first.
+    history.pushState({ ivm: visited.at }, "", visited.address || "#home");
+    if (visited.asking) return;
+    visited.asking = true;
+    const leave = await confirmDialog("What you typed here hasn't been saved.", { title: "Leave without saving?", confirmLabel: "Leave", danger: true });
+    visited.asking = false;
+    if (!leave) return;
+    closeWindows();
+    history.back();
+    return;
+  }
+  if (history.state?.ivm === undefined) {
+    visited.at += 1;
+    history.replaceState({ ivm: visited.at }, "");
+  } else {
+    visited.at = history.state.ivm;
+  }
+  closeWindows();
+  route();
+}
+
+window.addEventListener("hashchange", onNavigate);
 
 // --- counts in the navigation ----------------------------------------------------------------
 
@@ -444,6 +519,7 @@ async function startApp() {
   $("header-actions").hidden = false;
   $("footer").hidden = false;
   state.view = null;
+  shownPage = null;
   route();
   seasonWelcome();
 }

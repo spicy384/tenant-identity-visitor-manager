@@ -70,6 +70,7 @@
 :root[data-season] .app-footer { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 8px; }
 .season-off { font-size: inherit; min-height: 0; text-decoration: underline; }
 
+:root[data-season] .all-clear { background: var(--surface); }
 :root[data-season] .dashboard-head { margin-bottom: 8px; }
 :root[data-season] .home-search { margin-bottom: 34px; }
 :root[data-season] .dash-column { gap: 24px; }

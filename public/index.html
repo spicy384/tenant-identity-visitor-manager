@@ -47,6 +47,7 @@
         <svg class="theme-moon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z" /></svg>
         <svg class="theme-sun" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" /></svg>
       </button>
+      <!-- On a phone, a round button with their initials: light or dark and Sign out are on that page. -->
       <a href="#account" id="current-user" class="user-chip" title="Your account"></a>
       <button id="logout-btn" type="button" class="secondary small">Sign out</button>
     </div>
@@ -57,10 +58,14 @@
 
   <main id="main" hidden>
     <!-- Visitors whose check-in the desk hasn't finished: their ID, then a badge (18-badge-alerts.js) -->
-    <div id="badge-alerts" class="badge-alerts" aria-live="polite" hidden></div>
+    <div id="badge-alerts" class="badge-wait" aria-live="polite" hidden></div>
 
     <!-- Companies and their people -->
     <section id="view-companies" class="view" data-title="Companies">
+      <div class="title-row no-print">
+        <h2 class="page-title">Companies</h2>
+        <span id="companies-note" class="title-note muted" hidden></span>
+      </div>
       <div class="split">
         <div class="split-list panel">
           <div class="toolbar tight">
@@ -84,15 +89,24 @@
 
     <!-- Everyone, across companies -->
     <section id="view-people" class="view" data-title="People" hidden>
+      <div class="title-row no-print">
+        <h2 class="page-title">People</h2>
+        <span id="people-note" class="title-note muted" hidden></span>
+        <div class="btn-row">
+          <a class="button-link secondary" href="#duplicates" title="Visitors who look like someone in People" data-merger>Find duplicates</a>
+          <div class="page-more">
+            <button type="button" class="secondary" aria-haspopup="true" aria-expanded="false">More</button>
+            <div class="action-menu" hidden>
+              <button type="button" id="people-import" class="site-option" data-editor>Import</button>
+              <button type="button" id="people-export" class="site-option" data-admin>Export CSV</button>
+            </div>
+          </div>
+          <button type="button" id="people-add" class="primary" data-editor>Add person</button>
+        </div>
+      </div>
       <div class="toolbar">
         <input id="people-search" type="search" placeholder="Search name, company, title, email or phone" />
         <label class="check-row inline-check"><input type="checkbox" id="people-inactive" /> Show inactive</label>
-        <div class="toolbar-actions">
-          <a class="button-link secondary" href="#duplicates" title="Visitors who look like someone in People" data-merger>Find duplicates</a>
-          <button type="button" id="people-import" class="secondary" data-editor>Import</button>
-          <button type="button" id="people-export" class="secondary" data-admin>Export CSV</button>
-          <button type="button" id="people-add" class="primary" data-editor>Add person</button>
-        </div>
       </div>
       <div id="people-actions" class="bulk-bar" hidden></div>
       <div class="table-wrap">
@@ -110,11 +124,13 @@
 
     <!-- Who is in the building now -->
     <section id="view-here" class="view" data-title="In the building" hidden>
-      <div class="toolbar no-print">
-        <h2 id="here-title" class="toolbar-title">In the building</h2>
-        <span class="spacer"></span>
-        <button type="button" id="here-print" class="secondary">Print list</button>
-        <button type="button" id="here-checkin" class="primary" data-visitor-editor>Check in a visitor</button>
+      <div class="title-row no-print">
+        <h2 id="here-title" class="page-title">In the building</h2>
+        <span id="here-count" class="title-note muted" hidden></span>
+        <div class="btn-row">
+          <button type="button" id="here-print" class="secondary">Print list</button>
+          <button type="button" id="here-checkin" class="primary" data-visitor-editor>Check in a visitor</button>
+        </div>
       </div>
       <div class="print-only print-head">
         <h2 id="here-print-title"></h2>
@@ -128,6 +144,20 @@
 
     <!-- Visitors -->
     <section id="view-visitors" class="view" data-title="Visitors" hidden>
+      <div class="title-row no-print">
+        <h2 class="page-title">Visitors</h2>
+        <span id="visitors-note" class="title-note muted" hidden></span>
+        <div class="btn-row">
+          <a class="button-link secondary" href="#duplicates" title="Visitors who look like someone in People" data-merger>Find duplicates</a>
+          <div class="page-more">
+            <button type="button" class="secondary" aria-haspopup="true" aria-expanded="false">More</button>
+            <div class="action-menu" hidden>
+              <button type="button" id="visitors-import" class="site-option" data-visitor-editor>Import</button>
+            </div>
+          </div>
+          <button type="button" id="visitors-add" class="primary" data-visitor-editor>Add visitor</button>
+        </div>
+      </div>
       <div class="toolbar">
         <input id="visitors-search" type="search" placeholder="Search name, organization, company, email or phone" />
         <select id="visitors-filter" aria-label="Show">
@@ -135,11 +165,6 @@
           <option value="review">To check</option>
           <option value="blocked">Blocked</option>
         </select>
-        <div class="toolbar-actions">
-          <a class="button-link secondary" href="#duplicates" title="Visitors who look like someone in People" data-merger>Find duplicates</a>
-          <button type="button" id="visitors-import" class="secondary" data-visitor-editor>Import</button>
-          <button type="button" id="visitors-add" class="primary" data-visitor-editor>Add visitor</button>
-        </div>
       </div>
       <div id="visitors-actions" class="bulk-bar" hidden></div>
       <div class="table-wrap">
@@ -154,10 +179,11 @@
 
     <!-- Visitors who look like someone in People -->
     <section id="view-duplicates" class="view" data-title="Duplicates" hidden>
-      <div class="toolbar">
-        <h2 class="toolbar-title">Visitors who may be in People already</h2>
-        <span class="spacer"></span>
-        <button type="button" id="duplicates-different" class="secondary" hidden></button>
+      <div class="title-row no-print">
+        <h2 class="page-title">Visitors who may be in People already</h2>
+        <div class="btn-row">
+          <button type="button" id="duplicates-different" class="secondary" hidden></button>
+        </div>
       </div>
       <p class="muted">Compared by name, email, phone and company with everyone active in People. Merging keeps the person, and their visits stay in the visit log.</p>
       <div class="table-wrap">
@@ -168,6 +194,13 @@
 
     <!-- The visit log -->
     <section id="view-visits" class="view" data-title="Visit log" hidden>
+      <div class="title-row no-print">
+        <h2 class="page-title">Visit log</h2>
+        <span id="visits-note" class="title-note muted" hidden></span>
+        <div class="btn-row">
+          <button type="button" id="visits-export" class="secondary" data-admin>Export CSV</button>
+        </div>
+      </div>
       <div class="toolbar list-toolbar">
         <input id="visits-search" type="search" placeholder="Search visitor, company, host or comment" />
         <button type="button" class="secondary filters-toggle" aria-expanded="false" aria-controls="visits-filters">Filters</button>
@@ -180,9 +213,6 @@
           <label class="inline">From <input id="visits-from" type="date" /></label>
           <label class="inline">To <input id="visits-to" type="date" /></label>
           <label class="check-row inline-check"><input type="checkbox" id="visits-corrected" /> Times changed only</label>
-        </div>
-        <div class="toolbar-actions">
-          <button type="button" id="visits-export" class="secondary" data-admin>Export CSV</button>
         </div>
       </div>
       <div class="table-wrap">
@@ -197,19 +227,39 @@
 
     <!-- Expected visitors: the day's events and their guests -->
     <section id="view-expected" class="view" data-title="Expected" hidden>
+      <div class="title-row no-print">
+        <h2 class="page-title">Expected</h2>
+        <span id="expected-note" class="title-note muted" hidden></span>
+        <div class="btn-row">
+          <button type="button" id="expected-add" class="primary" data-visitor-editor>New event</button>
+        </div>
+      </div>
       <div class="toolbar">
         <button type="button" id="expected-prev" class="secondary small" aria-label="Previous day">‹</button>
         <input id="expected-date" type="date" aria-label="Day" />
         <button type="button" id="expected-next" class="secondary small" aria-label="Next day">›</button>
         <button type="button" id="expected-today" class="secondary small">Today</button>
-        <span class="spacer"></span>
-        <button type="button" id="expected-add" class="primary" data-visitor-editor>New event</button>
       </div>
       <div id="expected-list"></div>
     </section>
 
     <!-- Badges -->
     <section id="view-badges" class="view" data-title="Badges" hidden>
+      <div class="title-row no-print">
+        <h2 id="badges-title" class="page-title">Badges</h2>
+        <span id="badges-note" class="title-note muted" hidden></span>
+        <div class="btn-row">
+          <button type="button" id="badges-lend" class="secondary" data-badge-lender>Assign Temporary Badge</button>
+          <div class="page-more">
+            <button type="button" class="secondary" aria-haspopup="true" aria-expanded="false">More</button>
+            <div class="action-menu" hidden>
+              <button type="button" id="badges-import" class="site-option" data-badge-manager>Import</button>
+              <button type="button" id="badges-range" class="site-option" data-badge-manager>Add a range…</button>
+            </div>
+          </div>
+          <button type="button" id="badges-add" class="primary" data-badge-manager>Add badge</button>
+        </div>
+      </div>
       <div class="toolbar list-toolbar">
         <input id="badges-search" type="search" placeholder="Search number, holder or company" />
         <button type="button" class="secondary filters-toggle" aria-expanded="false" aria-controls="badges-filters">Filters</button>
@@ -234,12 +284,6 @@
           <option value="retired">Retired</option>
         </select>
         </div>
-        <div class="toolbar-actions">
-          <button type="button" id="badges-lend" class="secondary" data-badge-lender>Assign Temporary Badge</button>
-          <button type="button" id="badges-import" class="secondary" data-badge-manager>Import</button>
-          <button type="button" id="badges-range" class="secondary" data-badge-manager>Add a range</button>
-          <button type="button" id="badges-add" class="primary" data-badge-manager>Add badge</button>
-        </div>
       </div>
       <div id="badges-actions" class="bulk-bar" hidden></div>
       <div class="table-wrap">
@@ -254,11 +298,14 @@
 
     <!-- Temporary badges: those out now, and the log of every loan (15-badges.js) -->
     <section id="view-temporary" class="view" data-title="Temporary badges" hidden>
-      <div class="toolbar">
-        <h3 id="temporary-out-title">Out now</h3>
-        <span class="spacer"></span>
-        <button type="button" id="temporary-lend" class="primary" data-badge-lender>Assign Temporary Badge</button>
+      <div class="title-row no-print">
+        <h2 class="page-title">Temporary badges</h2>
+        <span id="temporary-note" class="title-note muted" hidden></span>
+        <div class="btn-row">
+          <button type="button" id="temporary-lend" class="primary" data-badge-lender>Assign Temporary Badge</button>
+        </div>
       </div>
+      <h3 id="temporary-out-title" class="block-title">Out now</h3>
       <div class="table-wrap">
         <table class="table phone-cards" id="temporary-out-table"><thead></thead><tbody></tbody></table>
       </div>
@@ -290,12 +337,13 @@
 
     <!-- Home: each person's dashboard (19-dashboard.js) -->
     <section id="view-home" class="view" data-title="Home" hidden>
-      <div class="toolbar dashboard-head">
+      <div class="title-row dashboard-head">
         <h2 id="home-greeting" class="page-title">Home</h2>
-        <span class="spacer"></span>
-        <button type="button" id="home-lend" class="secondary" data-badge-lender>Assign Temporary Badge</button>
-        <button type="button" id="home-checkin" class="primary" data-visitor-editor>Check in a visitor</button>
-        <button type="button" id="home-customize" class="secondary">Customize</button>
+        <div class="btn-row">
+          <button type="button" id="home-customize" class="link-btn">Customize</button>
+          <button type="button" id="home-lend" class="secondary" data-badge-lender>Assign Temporary Badge</button>
+          <button type="button" id="home-checkin" class="primary" data-visitor-editor>Check in a visitor</button>
+        </div>
       </div>
       <div id="home-search" class="home-search" hidden>
         <input id="home-search-input" type="search" placeholder="Find a person or company" aria-label="Find a person or company" role="combobox" aria-expanded="false" aria-controls="home-search-results" aria-autocomplete="list" autocomplete="off" />
@@ -309,39 +357,63 @@
         <button type="button" id="home-save" class="primary small">Done</button>
       </div>
       <div id="home-modules" class="dashboard"></div>
+      <!-- The cards with nothing to report, in one line (19-dashboard.js) -->
+      <div id="home-clear" class="all-clear" hidden></div>
     </section>
 
     <!-- Security: clearances coming up (Security and administrators) -->
     <section id="view-clearances" class="view" data-title="Clearances" hidden>
+      <div class="title-row no-print">
+        <h2 class="page-title">Re-checks and expiry</h2>
+        <span id="clearances-note" class="title-note muted" hidden></span>
+      </div>
       <div id="clearances-body" class="stack"></div>
     </section>
 
     <!-- Security's mail (26-security-mail.js): alarms from the monitoring center, and guard reports -->
     <section id="view-alarms" class="view" data-title="Alarms" hidden>
-      <div class="toolbar">
+      <div class="title-row no-print">
+        <h2 class="page-title">Alarms</h2>
+        <span id="alarms-note" class="title-note muted" hidden></span>
+        <div class="btn-row">
+          <button type="button" id="alarms-check" class="secondary" hidden>Check the mailbox</button>
+          <button type="button" id="alarms-add" class="secondary">Add from a file</button>
+        </div>
+      </div>
+      <div class="toolbar list-toolbar search-first">
         <input id="alarms-search" type="search" placeholder="Search account, zone, event or name" />
+        <button type="button" class="secondary filters-toggle" aria-expanded="false" aria-controls="alarms-filters">Filters</button>
+        <div id="alarms-filters" class="filter-set">
         <select id="alarms-event" aria-label="Kind of alarm"><option value="">Every kind of alarm</option></select>
         <label class="inline toolbar-date">From <input type="date" id="alarms-from" /></label>
         <label class="inline toolbar-date">To <input type="date" id="alarms-to" /></label>
         <label class="check-row inline-check"><input type="checkbox" id="alarms-unread" /> Unread only</label>
-        <span class="spacer"></span>
-        <button type="button" id="alarms-check" class="secondary" hidden>Check the mailbox</button>
-        <button type="button" id="alarms-add" class="secondary">Add from a file</button>
+        </div>
       </div>
-      <p id="alarms-hint" class="muted small-text"></p>
       <div class="table-wrap">
-        <table class="table" id="alarms-table"><thead></thead><tbody></tbody></table>
+        <table class="table phone-cards" id="alarms-table"><thead></thead><tbody></tbody></table>
       </div>
       <div class="pager">
         <button type="button" id="alarms-prev" class="secondary small">Previous</button>
         <span id="alarms-page" class="muted"></span>
         <button type="button" id="alarms-next" class="secondary small">Next</button>
       </div>
+      <p id="alarms-hint" class="muted small-text"></p>
     </section>
 
     <section id="view-guard-reports" class="view" data-title="Guard reports" hidden>
-      <div class="toolbar">
+      <div class="title-row no-print">
+        <h2 class="page-title">Guard reports</h2>
+        <span id="guard-note" class="title-note muted" hidden></span>
+        <div class="btn-row">
+          <button type="button" id="guard-check" class="secondary" hidden>Check the mailbox</button>
+          <button type="button" id="guard-add" class="secondary">Add from a file</button>
+        </div>
+      </div>
+      <div class="toolbar list-toolbar search-first">
         <input id="guard-search" type="search" placeholder="Search site, officer or what they wrote" />
+        <button type="button" class="secondary filters-toggle" aria-expanded="false" aria-controls="guard-filters">Filters</button>
+        <div id="guard-filters" class="filter-set">
         <select id="guard-needs" aria-label="What it needs a look for">
           <option value="">Everything</option>
           <option value="incidents">With incidents</option>
@@ -351,12 +423,10 @@
         <label class="inline toolbar-date">From <input type="date" id="guard-from" /></label>
         <label class="inline toolbar-date">To <input type="date" id="guard-to" /></label>
         <label class="check-row inline-check"><input type="checkbox" id="guard-unread" /> Unread only</label>
-        <span class="spacer"></span>
-        <button type="button" id="guard-check" class="secondary" hidden>Check the mailbox</button>
-        <button type="button" id="guard-add" class="secondary">Add from a file</button>
+        </div>
       </div>
       <div class="table-wrap">
-        <table class="table" id="guard-table"><thead></thead><tbody></tbody></table>
+        <table class="table phone-cards" id="guard-table"><thead></thead><tbody></tbody></table>
       </div>
       <div class="pager">
         <button type="button" id="guard-prev" class="secondary small">Previous</button>
@@ -367,12 +437,19 @@
 
     <!-- The Security role's clearance validation queue -->
     <section id="view-clearance" class="view" data-title="Clearance queue" hidden>
-      <div class="toolbar no-print">
-        <p id="clearance-hint" class="muted small-text"></p>
-        <span class="spacer"></span>
-        <button type="button" id="clearance-print" class="secondary small">Print list</button>
-        <button type="button" id="clearance-import" class="secondary small">Import validated clearances</button>
-        <button type="button" id="clearance-refresh" class="secondary small">Refresh</button>
+      <div class="title-row no-print">
+        <h2 class="page-title">Clearance queue</h2>
+        <span id="clearance-note" class="title-note muted" hidden></span>
+        <div class="btn-row">
+          <button type="button" id="clearance-print" class="secondary">Print list</button>
+          <div class="page-more">
+            <button type="button" class="secondary" aria-haspopup="true" aria-expanded="false">More</button>
+            <div class="action-menu" hidden>
+              <button type="button" id="clearance-import" class="site-option">Import validated clearances</button>
+              <button type="button" id="clearance-refresh" class="site-option">Refresh</button>
+            </div>
+          </div>
+        </div>
       </div>
       <!-- The printed list: the names waiting, never anything of an SSN (17-clearance.js) -->
       <div class="print-only print-head">
@@ -380,15 +457,28 @@
         <p id="clearance-print-time"></p>
       </div>
       <div id="clearance-list"></div>
+      <p id="clearance-hint" class="muted small-text no-print"></p>
     </section>
 
     <!-- Facilities: floor plans, offices and rates (22-facilities.js) -->
     <section id="view-floors" class="view" data-title="Floor plans" hidden>
+      <div class="title-row no-print">
+        <h2 class="page-title">Floor plans</h2>
+      </div>
       <div id="floors-body"></div>
     </section>
     <section id="view-offices" class="view" data-title="Rooms" hidden>
-      <div class="toolbar">
+      <div class="title-row no-print">
+        <h2 class="page-title">Rooms</h2>
+        <span id="offices-note" class="title-note muted" hidden></span>
+        <div class="btn-row">
+          <button type="button" id="offices-add" class="primary" hidden>Add room</button>
+        </div>
+      </div>
+      <div class="toolbar list-toolbar">
         <input id="offices-search" type="search" placeholder="Search room, floor, type or company" />
+        <button type="button" class="secondary filters-toggle" aria-expanded="false" aria-controls="offices-filters">Filters</button>
+        <div id="offices-filters" class="filter-set">
         <select id="offices-type" aria-label="Room type"><option value="">Every type</option></select>
         <select id="offices-status" aria-label="Status">
           <option value="">Every status</option>
@@ -398,30 +488,45 @@
           <option value="shared">Shared (not assigned to companies)</option>
           <option value="unavailable">Unavailable</option>
         </select>
-        <span class="spacer"></span>
-        <button type="button" id="offices-add" class="primary" hidden>Add room</button>
+        </div>
       </div>
       <div id="offices-actions" class="bulk-bar" hidden></div>
       <div class="table-wrap">
-        <table class="table" id="offices-table"><thead></thead><tbody></tbody><tfoot></tfoot></table>
+        <table class="table phone-cards" id="offices-table"><thead></thead><tbody></tbody><tfoot></tfoot></table>
       </div>
     </section>
     <section id="view-roomtypes" class="view" data-title="Room types" hidden>
+      <div class="title-row no-print">
+        <h2 class="page-title">Room types</h2>
+      </div>
       <div id="roomtypes-body" class="stack"></div>
     </section>
     <section id="view-rates" class="view" data-title="Rates" hidden>
+      <div class="title-row no-print">
+        <h2 class="page-title">Rates</h2>
+      </div>
       <div id="rates-body" class="stack"></div>
     </section>
 
     <!-- Leases and charges (24-leases.js), and agreements other than leases (30-agreements.js) -->
     <section id="view-leases" class="view" data-title="Leases &amp; Agreements" hidden>
+      <div class="title-row no-print">
+        <h2 class="page-title">Leases &amp; Agreements</h2>
+        <span id="leases-note" class="title-note muted" hidden></span>
+        <div class="btn-row">
+          <button type="button" id="leases-add" class="primary">New lease</button>
+          <button type="button" id="agreements-add" class="primary">New agreement</button>
+        </div>
+      </div>
       <div class="tabs" id="leases-tabs" role="tablist" aria-label="Leases and agreements">
         <button type="button" role="tab" data-pane="leases" class="is-active" aria-selected="true">Leases</button>
         <button type="button" role="tab" data-pane="agreements" aria-selected="false">Agreements</button>
       </div>
       <div id="leases-pane">
-      <div class="toolbar">
+      <div class="toolbar list-toolbar">
         <input type="search" id="leases-search" placeholder="Search company, reference or office" aria-label="Search leases" />
+        <button type="button" class="secondary filters-toggle" aria-expanded="false" aria-controls="leases-filters">Filters</button>
+        <div id="leases-filters" class="filter-set">
         <select id="leases-status" aria-label="Which leases">
           <option value="current">Current</option>
           <option value="ending">Ending within 90 days</option>
@@ -429,14 +534,15 @@
           <option value="ended">Ended</option>
           <option value="">All</option>
         </select>
-        <span class="spacer"></span>
-        <button type="button" id="leases-add" class="primary">New lease</button>
+        </div>
       </div>
-      <div class="table-wrap"><table class="table" id="leases-table"><thead></thead><tbody></tbody></table></div>
+      <div class="table-wrap"><table class="table phone-cards" id="leases-table"><thead></thead><tbody></tbody></table></div>
       </div>
       <div id="agreements-pane" hidden>
-        <div class="toolbar">
+        <div class="toolbar list-toolbar">
           <input type="search" id="agreements-search" placeholder="Search company, title, reference or room" aria-label="Search agreements" />
+          <button type="button" class="secondary filters-toggle" aria-expanded="false" aria-controls="agreements-filters">Filters</button>
+          <div id="agreements-filters" class="filter-set">
           <select id="agreements-kind" aria-label="Which kind of agreement">
             <option value="">Every kind</option>
             <option value="rental">Room rentals</option>
@@ -449,17 +555,32 @@
             <option value="ended">Past</option>
             <option value="">All</option>
           </select>
-          <span class="spacer"></span>
-          <button type="button" id="agreements-add" class="primary">New agreement</button>
+          </div>
         </div>
-        <div class="table-wrap"><table class="table" id="agreements-table"><thead></thead><tbody></tbody></table></div>
+        <div class="table-wrap"><table class="table phone-cards" id="agreements-table"><thead></thead><tbody></tbody></table></div>
       </div>
     </section>
 
     <!-- MODs to leases (29-mods.js) -->
     <section id="view-mods" class="view" data-title="MODs" hidden>
-      <div class="toolbar">
+      <div class="title-row no-print">
+        <h2 class="page-title">MODs</h2>
+        <span id="mods-note" class="title-note muted" hidden></span>
+        <div class="btn-row">
+          <div class="page-more">
+            <button type="button" class="secondary" aria-haspopup="true" aria-expanded="false">More</button>
+            <div class="action-menu" hidden>
+              <button type="button" id="mods-document" class="site-option">Document template</button>
+              <button type="button" id="mods-templates" class="site-option">Section templates</button>
+            </div>
+          </div>
+          <button type="button" id="mods-add" class="primary">Create MOD</button>
+        </div>
+      </div>
+      <div class="toolbar list-toolbar">
         <input type="search" id="mods-search" placeholder="Search company, lease, number or wording" aria-label="Search MODs" />
+        <button type="button" class="secondary filters-toggle" aria-expanded="false" aria-controls="mods-filters">Filters</button>
+        <div id="mods-filters" class="filter-set">
         <select id="mods-status" aria-label="Which MODs">
           <option value="">Any status</option>
           <option value="draft">Draft</option>
@@ -477,16 +598,17 @@
           <option value="rooms">Room change</option>
           <option value="other">Other</option>
         </select>
-        <span class="spacer"></span>
-        <button type="button" id="mods-document" class="secondary">Document template</button>
-        <button type="button" id="mods-templates" class="secondary">Section templates</button>
-        <button type="button" id="mods-add" class="primary">Create MOD</button>
+        </div>
       </div>
       <div class="table-wrap"><table class="table phone-cards" id="mods-table"><thead></thead><tbody></tbody></table></div>
     </section>
 
     <!-- Certificates of insurance (27-insurance.js) -->
     <section id="view-insurance" class="view" data-title="Insurance" hidden>
+      <div class="title-row no-print">
+        <h2 class="page-title">Insurance</h2>
+        <span id="insurance-note" class="title-note muted" hidden></span>
+      </div>
       <div class="toolbar">
         <input type="search" id="insurance-search" placeholder="Search company or insurer" aria-label="Search insurance" />
         <select id="insurance-status" aria-label="Which companies">
@@ -502,26 +624,44 @@
     </section>
 
     <section id="view-charges" class="view" data-title="Charges" hidden>
-      <div class="toolbar">
+      <div class="title-row no-print">
+        <h2 class="page-title">Charges</h2>
+        <span id="charges-total" class="title-note muted" hidden></span>
+        <div class="btn-row">
+          <button type="button" id="charges-items" class="secondary">Price list</button>
+          <button type="button" id="charges-add" class="primary">Log a charge</button>
+        </div>
+      </div>
+      <div class="toolbar list-toolbar">
         <input type="search" id="charges-search" placeholder="Search description, company or notes" aria-label="Search charges" />
+        <button type="button" class="secondary filters-toggle" aria-expanded="false" aria-controls="charges-filters">Filters</button>
+        <div id="charges-filters" class="filter-set">
         <select id="charges-status" aria-label="Which charges">
           <option value="unbilled">Not invoiced yet</option>
           <option value="billed">Invoiced</option>
           <option value="">All</option>
         </select>
         <select id="charges-company" aria-label="Company"><option value="">All companies</option></select>
-        <span class="spacer"></span>
-        <button type="button" id="charges-items" class="secondary">Price list</button>
-        <button type="button" id="charges-add" class="primary">Log a charge</button>
+        </div>
       </div>
-      <p id="charges-total" class="muted small-text"></p>
-      <div class="table-wrap"><table class="table" id="charges-table"><thead></thead><tbody></tbody></table></div>
+      <div class="table-wrap"><table class="table phone-cards" id="charges-table"><thead></thead><tbody></tbody></table></div>
     </section>
 
     <!-- Finance: invoices, balances, payments, billing settings (25-finance.js) -->
     <section id="view-invoices" class="view" data-title="Invoices" hidden>
-      <div class="toolbar">
+      <div class="title-row no-print">
+        <h2 class="page-title">Invoices</h2>
+        <span id="invoices-total" class="title-note muted" hidden></span>
+        <div class="btn-row">
+          <button type="button" id="invoices-export" class="secondary">Export</button>
+          <button type="button" id="invoices-new" class="secondary">New invoice</button>
+          <button type="button" id="invoices-generate" class="primary">Invoice a month</button>
+        </div>
+      </div>
+      <div class="toolbar list-toolbar">
         <input type="search" id="invoices-search" placeholder="Search number or company" aria-label="Search invoices" />
+        <button type="button" class="secondary filters-toggle" aria-expanded="false" aria-controls="invoices-filters">Filters</button>
+        <div id="invoices-filters" class="filter-set">
         <select id="invoices-state" aria-label="Which invoices">
           <option value="unpaid">Unpaid</option>
           <option value="overdue">Overdue</option>
@@ -531,35 +671,42 @@
           <option value="">All</option>
         </select>
         <input type="month" id="invoices-period" aria-label="For the month" />
-        <span class="spacer"></span>
-        <button type="button" id="invoices-export" class="secondary">Export</button>
-        <button type="button" id="invoices-new" class="secondary">New invoice</button>
-        <button type="button" id="invoices-generate" class="primary">Invoice a month</button>
+        </div>
       </div>
-      <p id="invoices-total" class="muted small-text"></p>
-      <div class="table-wrap"><table class="table" id="invoices-table"><thead></thead><tbody></tbody></table></div>
+      <div class="table-wrap"><table class="table phone-cards" id="invoices-table"><thead></thead><tbody></tbody></table></div>
     </section>
 
     <section id="view-balances" class="view" data-title="Balances" hidden>
+      <div class="title-row no-print">
+        <h2 class="page-title">Balances</h2>
+      </div>
       <div id="balances-body" class="stack"></div>
     </section>
 
     <section id="view-payments" class="view" data-title="Payments" hidden>
+      <div class="title-row no-print">
+        <h2 class="page-title">Payments</h2>
+        <span id="payments-total" class="title-note muted" hidden></span>
+      </div>
       <div class="toolbar">
         <label class="inline-label">From <input type="date" id="payments-from" /></label>
         <label class="inline-label">To <input type="date" id="payments-to" /></label>
-        <span class="spacer"></span>
       </div>
-      <p id="payments-total" class="muted small-text"></p>
-      <div class="table-wrap"><table class="table" id="payments-table"><thead></thead><tbody></tbody></table></div>
+      <div class="table-wrap"><table class="table phone-cards" id="payments-table"><thead></thead><tbody></tbody></table></div>
     </section>
 
     <section id="view-finance-settings" class="view" data-title="Billing settings" hidden>
+      <div class="title-row no-print">
+        <h2 class="page-title">Billing settings</h2>
+      </div>
       <div id="finance-settings-body" class="stack"></div>
     </section>
 
     <!-- Settings (administrators; roles that manage custom fields see Fields only) -->
     <section id="view-settings" class="view" data-title="Settings" hidden>
+      <div class="title-row no-print">
+        <h2 class="page-title">Settings</h2>
+      </div>
       <div class="settings-layout">
         <nav class="settings-nav" id="settings-tabs" aria-label="Settings">
           <div class="settings-group"><span class="settings-group-label">Building</span>
@@ -602,6 +749,12 @@
 
     <!-- Account -->
     <section id="view-account" class="view" data-title="Account" hidden>
+      <div class="title-row no-print">
+        <h2 class="page-title">Your account</h2>
+        <div class="btn-row">
+          <button type="button" id="account-signout" class="secondary">Sign out</button>
+        </div>
+      </div>
       <div id="account-body" class="settings-body"></div>
     </section>
   </main>

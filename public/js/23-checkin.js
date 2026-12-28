@@ -6,8 +6,8 @@
 const CHECKIN_STEPS = [
   { key: "find", label: "Find" },
   { key: "details", label: "Confirm" },
-  { key: "id", label: "ID" },
-  { key: "badge", label: "Badge" }
+  { key: "id", label: "Check ID" },
+  { key: "badge", label: "Give badge" }
 ];
 
 const isTechnician = (v) => v?.visitorType === "Service Technician";
@@ -182,6 +182,7 @@ function checkInWizard(start = {}) {
     function finish({ instant = false } = {}) {
       if (closed) return;
       closed = true;
+      openWindows.delete(dlg);
       dismissDialog(dlg, { instant: instant === true });
       if (w.changed) {
         refreshCounts();
@@ -537,7 +538,9 @@ function checkInWizard(start = {}) {
     // --- 4. their badge ----------------------------------------------------------------------------
 
     async function badgeStep() {
-      page("badge", `${name()}'s visitor badge`, h("p", { class: "muted", text: "Loading…" }), [btn("Close", "secondary", finish)]);
+      // All that was typed is on record by now.
+      dlg.typedIn = false;
+      page("badge", `Which badge is ${name()} getting?`, skeletonLines(), []);
       let plan;
       let v = w.visitor;
       try {
@@ -556,112 +559,106 @@ function checkInWizard(start = {}) {
       const a = plan.assigned;
       const kept = plan.kept || (a ? [a] : []);
       const why = { event: `Picked for ${a?.eventTitle || "the event they're expected at"}.`, reserved: "Reserved for them." };
+      const at = multiSite() ? ` at ${plan.visit.siteName}` : "";
 
-      // The kind of badge they get, always shown: its image, or a blank badge when none is set for it.
+      // Every visitor badge of their kind, those that can't be given marked with why (with
+      // someone, lost, retired, expired). Nothing is chosen for the desk: it picks the badge in its
+      // hand, or types its number. A number that isn't listed (a lower one they may hold, say) is
+      // sent as typed, and checked when it is given.
       const kindText = plan.kind ? `${plan.kind.cleared ? plan.kind.levelName || "Cleared" : "Uncleared"} visitor badge` : null;
-      const kinds = [...new Set(plan.available.map((b) => badgeLevelText(b)).filter(Boolean))];
-      // Every visitor badge of their kind, with a box that narrows them by number: the free ones to
-      // pick from, then the rest, each marked with why it can't be given (with someone, lost, retired,
-      // expired). Nothing is chosen for the desk: it picks the badge in its hand, or types its number.
-      // A number that isn't listed (a lower one they may hold, say) is sent as typed, and checked when
-      // it is issued.
       const taken = plan.unavailable || [];
-      const plainNumber = (t) => String(t ?? "").toLowerCase().replace(/[\s-]+/g, "");
-      const typed = () => number.value.trim();
-      // How many of the listed badges what is typed leaves.
-      const left = () => pick.node.querySelectorAll(".badge-pick-row:not([hidden]):not(.is-unavailable)").length;
-      // The one whose number was typed, when it is one that can't be given.
-      const goneTyped = () => taken.find((b) => [plainNumber(b.label), plainNumber(b.number)].includes(plainNumber(typed()))) || null;
-      const showIssue = () => {
-        const b = pick.chosen();
-        issue.textContent = b ? `Issue badge ${b.label}` : typed() && !left() && !goneTyped() ? `Issue badge ${typed()}` : "Issue badge";
-      };
-      const issue = btn("Issue badge", "primary", async () => {
+      const pick = badgeGrid([...plan.available, ...taken], { label: kindText ? `${kindText}s` : "Visitor badges", at: multiSite() ? plan.visit.siteName : null, onChange: () => showChoice() });
+      const number = pick.box;
+      if (!plan.available.length && !taken.length) number.placeholder = "Badge number";
+      const issue = btn("Give badge", "primary", async () => {
         const b = pick.chosen();
         if (b) return give({ badgeId: b.id });
-        if (!typed()) throw new Error(plan.available.length ? "Pick the badge you are handing over, or type its number." : "Type the number on the badge.");
-        // Several of those listed have what was typed: which one is theirs to say.
-        if (left()) throw new Error(`${left()} of the free badges match ${typed()}. Pick the one you are handing over, or type its whole number.`);
+        if (!pick.typed()) throw new Error(plan.available.length ? "Pick the badge you are handing over, or type its number." : "Type the number on the badge.");
         // The number of one that can't be given: said here, with why.
-        const gone = goneTyped();
-        if (gone) throw new Error(`Badge ${gone.label} can't be issued: ${gone.unavailable.replace(/^./, (c) => c.toLowerCase())}.`);
-        return give({ number: typed() });
+        const gone = pick.gone();
+        if (gone) throw new Error(`Badge ${gone.label} can't be given: ${gone.unavailable.replace(/^./, (c) => c.toLowerCase())}.`);
+        // Several of those listed have what was typed: which one is theirs to say.
+        if (pick.left()) throw new Error(`${pick.left()} of the free badges match ${pick.typed()}. Pick the one you are handing over, or type its whole number.`);
+        return give({ number: pick.typed() });
       });
-      const pick = badgePicker([...plan.available, ...taken], { suggested: plan.suggested, label: "Visitor badges of this kind", filterable: true, chooseFirst: false, onChange: () => showIssue(),
-        noMatch: plan.available.length ? "None of the free badges has that number. Issue badge sends it as typed; it is checked then." : "" });
-      const number = pick.filter;
-      number.placeholder = plan.available.length || taken.length ? "Type a number to narrow the list" : "Badge number";
-      number.classList.add("mono");
+      // The badge they get, large: its kind's picture, then the number once one is chosen.
+      const figure = h("figure");
+      const showChoice = () => {
+        const b = pick.chosen();
+        const typed = !b && pick.typed() && !pick.left() && !pick.gone() ? pick.typed() : null;
+        issue.textContent = b ? `Give ${b.label}` : typed ? `Give ${typed}` : "Give badge";
+        const ref = b?.template || plan.suggested;
+        figure.replaceChildren(
+          templateImg(ref, { large: true, alt: "" })
+            || h("div", { class: "badge-template-large empty" }, h("span", { text: `No image is set for this badge yet${isAdmin() ? ". Add one under Settings > Badges and clearances." : "."}` })),
+          h("figcaption", { class: b ? "is-chosen" : null, text: b ? b.label : kindText || "Visitor badge" }));
+      };
+      showChoice();
       number.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); issue.click(); } });
-      // With no badge of their kind at all there is nothing to list: only the box for a number.
-      pick.node.querySelector(".badge-pick-list").hidden = !plan.available.length && !taken.length;
-      const entry = h("div", { class: "stack badge-entry" },
-        h("div", { class: "badge-give" }, kindText ? badgeKindFigure(plan.suggested, kindText) : null,
-          h("div", { class: "stack" },
-            plan.uncleared ? h("p", { class: "message warn", text: `${name()}'s clearance hasn't been validated, so give them an uncleared visitor badge.` }) : null,
-            h("p", {}, plan.available.length
-              ? [`Give them ${plan.uncleared ? "an uncleared" : "a"} visitor badge${!plan.uncleared && kinds.length ? ` (${kinds.join(" or ")})` : ""}: pick it from the list, or type its number.`, h("span", { class: "muted small-text", text: ` ${plan.available.length} free${taken.length ? ` of ${plan.available.length + taken.length}` : ""}${multiSite() ? ` at ${plan.visit.siteName}` : ""}${taken.length ? "; the rest are marked with why they can't be given" : ""}.` })]
-              : h("span", { class: "message error", text: plan.uncleared
-                ? `No uncleared visitor badge is free${multiSite() ? ` at ${plan.visit.siteName}` : ""}.`
-                : `No visitor badge at ${name()}'s clearance level is free${multiSite() ? ` at ${plan.visit.siteName}` : ""}. A lower one they may hold can still be given by its number.` })),
-            h("div", { class: "badge-find stack" }, h("span", { class: "label", text: plan.available.length || taken.length ? (kindText ? `${kindText}s` : "Visitor badges") : "Badge number" }), pick.node),
-            h("div", { class: "btn-row" }, issue))));
 
-      if (a && !a.problem) {
-        const handed = btn(a.heldByThem ? "Confirm they have it" : `Badge ${a.label} handed over`, "primary", () => give({ badgeId: a.id }));
-        content.append(h("div", { class: "badge-assigned" },
-          templateImg(a.template, { large: true, alt: `Badge ${a.label}` }),
-          h("div", { class: "stack" },
-            h("p", { class: "badge-assigned-label", text: a.heldByThem ? "They already have their badge" : "Give them badge" }),
-            h("p", { class: "badge-assigned-number mono", text: a.label }),
-            h("p", { class: "muted small-text", text: why[a.source] || "" }),
-            h("div", { class: "btn-row" }, handed))));
-        // Others kept for them: one that is free can be handed over instead; one that isn't says why.
-        const alsoFree = kept.filter((k) => k.id !== a.id && !k.problem);
-        const alsoOut = kept.filter((k) => k.id !== a.id && k.problem);
-        if (alsoFree.length) content.append(h("div", { class: "btn-row small-text" }, h("span", { class: "muted", text: "Also kept for them:" }), alsoFree.map((k) => btn(`Hand over ${k.label} instead`, "secondary small", () => give({ badgeId: k.id })))));
-        if (alsoOut.length) content.append(h("p", { class: "muted small-text", text: alsoOut.map((k) => `Badge ${k.label} is kept for them too, but can't be given: ${k.problem}`).join(" ") }));
-        const other = h("button", { type: "button", class: "link-btn", text: "Can't find it? Issue a different badge", onclick: () => { entry.hidden = false; other.hidden = true; number.focus(); } });
-        entry.hidden = true;
-        content.append(other, entry);
-      } else {
-        // None kept for them can be given: each says why, and the desk issues another.
-        for (const k of kept.filter((x) => x.problem)) content.append(h("p", { class: "message warn", text: `Badge ${k.label} was kept for them (${why[k.source].replace(/\.$/, "").toLowerCase()}), but it can't be given: ${k.problem} Issue another.` }));
-        if (plan.holding.length) {
-          const held = plan.holding[0];
-          content.append(h("div", { class: "badge-assigned compact" },
-            h("p", {}, "They still have badge ", h("strong", { class: "mono", text: held.label }), " from before."),
-            h("div", { class: "btn-row" }, btn("Confirm they have it", "secondary", () => give({ badgeId: held.id })))));
-        }
-        content.append(entry);
-      }
+      // What is listed, and why, with asking Security to validate their clearance beside it.
+      const status = v.clearanceStatus;
+      const askable = canAskValidation("visitor") && ["unvalidated", "recheck"].includes(status);
+      const ask = () => (askable ? h("button", { type: "button", class: "link-btn", text: "Request validation", onclick: async () => { if (await requestValidation("visitor", v)) badgeStep(); } }) : null);
+      const clearanceText = { requested: "Security has been asked to validate their clearance.", recheck: "Their clearance is due to be validated again.", unvalidated: "Their clearance isn't validated." }[status] || "";
+      const listed = plan.uncleared
+        ? { requested: "Only uncleared badges are listed until Security validates their clearance, which has been requested.", recheck: "Only uncleared badges are listed, as their clearance is due to be validated again.", validated: "Only uncleared badges are listed, to match their clearance." }[status] || "Only uncleared badges are listed, as their clearance isn't validated."
+        : [kindText ? `Only ${plan.kind.levelName ? `${plan.kind.levelName} visitor` : "cleared"} badges are listed, to match their clearance.` : null, clearanceText].filter(Boolean).join(" ");
+      const note = (text) => (text || askable ? h("div", { class: "badge-note" }, h("p", { class: "muted" }, text, askable ? " " : null, ask())) : null);
+      const entry = h("div", {},
+        note(listed),
+        plan.available.length ? null : h("p", { class: "message error", text: plan.uncleared
+          ? `No uncleared visitor badge is free${at}. Type the number of the one you are handing over.`
+          : `No visitor badge at ${name()}'s clearance level is free${at}. A lower one they may hold can still be given by its number.` }),
+        h("div", { class: "badge-choose" }, pick.node, figure));
 
-      // Their clearance: asking Security to validate it, right here.
-      if (v.clearanceStatus !== undefined && canAskValidation("visitor")) {
-        if (["unvalidated", "recheck"].includes(v.clearanceStatus)) {
-          content.append(h("div", { class: "clearance-ask" },
-            h("span", { text: v.clearanceStatus === "recheck" ? "Their clearance is due to be validated again." : "Their clearance hasn't been validated." }),
-            h("button", { type: "button", class: "secondary small", text: "Request clearance validation", onclick: async () => { if (await requestValidation("visitor", v)) badgeStep(); } })));
-        } else if (v.clearanceStatus === "requested") {
-          content.append(h("p", { class: "muted small-text", text: "Clearance validation requested; waiting for the Security role." }));
-        }
-      }
-      page("badge", `${name()}'s visitor badge`, content, [
+      const buttons = (main) => [
         cancelBtn(),
         btn("Back", "secondary", idStep),
-        btn("Close", "secondary", finish),
         btn("No badge needed", "secondary", async () => {
           if (!(await confirmDialog(`${name()} doesn't need a badge for this visit (escorted, say)?`, { title: "No badge needed", confirmLabel: "No badge needed" }))) return;
           await api(`/api/visits/${w.visit.id}/badge-not-needed`, { method: "POST" });
           w.changed = true;
           doneStep(`${name()} is checked in, without a badge.`, { arrived: true });
-        })
-      ]);
-      if (!entry.hidden) setTimeout(() => number.focus(), 50);
+        }),
+        main
+      ];
+      const choosing = () => {
+        page("badge", `Which badge is ${name()} getting?`, content, buttons(issue));
+        setTimeout(() => number.focus(), 50);
+      };
+      if (a && !a.problem) {
+        content.append(h("div", { class: "badge-assigned" },
+          templateImg(a.template, { large: true, alt: "" }),
+          h("div", { class: "stack" },
+            h("p", { class: "badge-assigned-label", text: a.heldByThem ? "They already have their badge" : "Give them badge" }),
+            h("p", { class: "badge-assigned-number", text: a.label }),
+            h("p", { class: "muted small-text", text: why[a.source] || "" }))));
+        // Others kept for them: one that is free can be handed over instead; one that isn't says why.
+        const alsoFree = kept.filter((k) => k.id !== a.id && !k.problem);
+        const alsoOut = kept.filter((k) => k.id !== a.id && k.problem);
+        if (alsoFree.length) content.append(h("div", { class: "btn-row small-text" }, h("span", { class: "muted", text: "Also kept for them:" }), alsoFree.map((k) => btn(`Give ${k.label} instead`, "secondary small", () => give({ badgeId: k.id })))));
+        if (alsoOut.length) content.append(h("p", { class: "muted small-text", text: alsoOut.map((k) => `Badge ${k.label} is kept for them too, but can't be given: ${k.problem}`).join(" ") }));
+        content.append(h("button", { type: "button", class: "link-btn", text: "Can't find it? Give them a different badge", onclick: () => { content.replaceChildren(entry); choosing(); } }));
+        content.append(note(clearanceText) || "");
+        page("badge", `${name()}'s visitor badge`, content, buttons(btn(a.heldByThem ? "Confirm they have it" : `Give ${a.label}`, "primary", () => give({ badgeId: a.id }))));
+        return;
+      }
+      // None kept for them can be given: each says why, and the desk gives another.
+      for (const k of kept.filter((x) => x.problem)) content.append(h("p", { class: "message warn", text: `Badge ${k.label} was kept for them (${why[k.source].replace(/\.$/, "").toLowerCase()}), but it can't be given: ${k.problem} Give them another.` }));
+      if (plan.holding.length) {
+        const held = plan.holding[0];
+        content.append(h("div", { class: "badge-assigned compact" },
+          h("p", {}, "They still have badge ", h("strong", { text: held.label }), " from before."),
+          h("div", { class: "btn-row" }, btn("Confirm they have it", "secondary", () => give({ badgeId: held.id })))));
+      }
+      content.append(entry);
+      choosing();
     }
 
     function doneStep(text, { arrived = false } = {}) {
-      // Finished: no going back a step any more.
+      // Finished: no going back a step any more, and nothing left to lose.
+      dlg.typedIn = false;
       if (w.visit) w.visit = { ...w.visit, checkinStage: "done" };
       page("badge", "Done", h("div", { class: "checkin-done" },
         h("div", { class: "tick", "aria-hidden": "true" }, "✓"),
@@ -674,6 +671,17 @@ function checkInWizard(start = {}) {
       if (arrived) seasonGift();
     }
 
+    // Going to another page: put away without a word to whoever opened it. The page gone to
+    // reads what was recorded so far.
+    trackWindow(dlg, () => {
+      if (closed) return;
+      closed = true;
+      dismissDialog(dlg);
+      if (w.changed) {
+        refreshCounts();
+        loadBadgeAlerts();
+      }
+    });
     document.body.append(dlg);
     dlg.showModal();
     sheetGesture(dlg, () => finish({ instant: true }));

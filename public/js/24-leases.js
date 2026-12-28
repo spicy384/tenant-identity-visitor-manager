@@ -113,18 +113,22 @@ function showLeases() {
   }
   $("leases-pane").hidden = pane !== "leases";
   $("agreements-pane").hidden = pane !== "agreements";
+  // Beside the title: what is in the list shown, and its own New button.
+  setTitleNote("leases-note", "");
+  $("leases-add").hidden = pane !== "leases" || !canEditFacilities();
+  $("agreements-add").hidden = pane !== "agreements" || !canEditAgreements();
   if (pane === "agreements") {
     showAgreements();
     return;
   }
-  $("leases-add").hidden = !canEditFacilities();
   loadLeases();
 }
 
 async function loadLeases() {
   const table = $("leases-table");
   const head = ["Company", "Reference", "Offices", "Starts", "Ends", "Rent", "Deposit", "Status"];
-  table.tHead.replaceChildren(h("tr", {}, head.map((t) => h("th", { text: t }))));
+  table.tHead.replaceChildren(h("tr", {}, headCells(head, ["Rent", "Deposit"])));
+  showFilterCounts();
   let leases;
   try {
     ({ leases } = await api(`/api/leases?${new URLSearchParams({ status: $("leases-status").value, q: $("leases-search").value.trim() })}`));
@@ -133,19 +137,21 @@ async function loadLeases() {
     return;
   }
   if (state.site) leases = leases.filter((l) => !l.sites.length || l.sites.some((s) => String(s.id) === String(state.site)));
+  if (leasesPane() !== "leases") return;
+  setTitleNote("leases-note", leases.length ? countText(leases.length, "lease") : "");
   if (!leases.length) {
     clear(table.tBodies[0]).append(emptyRow(head.length, canEditFacilities() ? "No leases here. Add one with New lease, or assign offices to a company." : "No leases here."));
     return;
   }
   clear(table.tBodies[0]).append(...leases.map((l) => {
     const row = h("tr", { class: "clickable" },
-      h("td", {}, h("strong", { text: l.companyName })),
+      h("td", {}, rowLink(`#lease/${l.id}`, l.companyName)),
       h("td", { class: "small-text", text: l.reference || "" }),
       h("td", { class: "small-text", text: l.offices.length ? `${leaseOfficeNames(l)}${multiSite() && l.sites.length ? ` · ${l.sites.map((s) => s.name).join(", ")}` : ""}` : "None" }),
       h("td", { class: "nowrap small-text", text: dateText(l.startDate) }),
       h("td", { class: "nowrap small-text", text: l.endDate ? dateText(l.endDate) : "Runs on" }),
-      h("td", { class: "nowrap", text: rentText(l) }),
-      h("td", { class: "nowrap small-text", text: l.deposit ? fmtMoney(l.deposit) : "" }),
+      h("td", { class: "num", text: rentText(l) }),
+      h("td", { class: "num", text: l.deposit ? fmtMoney(l.deposit) : "" }),
       h("td", {}, h("span", { class: `badge ${LEASE_STATUS[l.status].cls}`, text: LEASE_STATUS[l.status].label }), " ", leaseNoticeBadge(l)));
     row.addEventListener("click", () => { location.hash = `#lease/${l.id}`; });
     return row;
@@ -288,7 +294,7 @@ async function openLease(id, onChange = () => {}) {
     ({ lease } = await api(`/api/leases/${id}`));
   } catch (error) {
     toast(error.message, "error");
-    if (location.hash.startsWith("#lease/")) history.back();
+    leaveRecord("lease", "#leases");
     return;
   }
   // Its MODs (29-mods.js): the formal modifications written to it.
@@ -446,7 +452,7 @@ async function openLease(id, onChange = () => {}) {
     toast(error.message, "error");
     return openLease(id, onChange);
   }
-  if (location.hash.startsWith("#lease/")) history.back();
+  leaveRecord("lease", "#leases");
   return null;
 }
 
@@ -767,7 +773,7 @@ function companyLeasesPanel(company) {
     const editor = canEditFacilities();
     const standing = { active: 0, ending: 0, upcoming: 1, ended: 2 };
     const rows = [...leases].sort((a, b) => standing[a.status] - standing[b.status]).map((l) => h("tr", { class: `clickable${l.status === "ended" ? " inactive" : ""}`, onclick: () => openLease(l.id, changed) },
-      h("td", {}, h("strong", { text: l.reference || "Lease" })),
+      h("td", {}, rowLink(() => openLease(l.id, changed), l.reference || "Lease")),
       h("td", { class: "small-text", text: l.offices.length ? `${leaseOfficeNames(l)}${multiSite() && l.sites.length ? ` · ${l.sites.map((s) => s.name).join(", ")}` : ""}` : "None" }),
       h("td", { class: "nowrap small-text", text: `${dateText(l.startDate)} – ${l.endDate ? dateText(l.endDate) : "runs on"}` }),
       h("td", { class: "nowrap", text: rentText(l) }),
@@ -816,7 +822,8 @@ async function showCharges() {
 async function loadCharges() {
   const table = $("charges-table");
   const head = ["Date", "Company", "What", "Quantity", "Rate", "Amount", "Invoice"];
-  table.tHead.replaceChildren(h("tr", {}, head.map((t) => h("th", { text: t }))));
+  table.tHead.replaceChildren(h("tr", {}, headCells(head, ["Quantity", "Rate", "Amount"])));
+  showFilterCounts();
   let data;
   try {
     data = await api(`/api/charges?${new URLSearchParams({ status: $("charges-status").value, q: $("charges-search").value.trim(), ...($("charges-company").value ? { companyId: $("charges-company").value } : {}) })}`);
@@ -824,23 +831,24 @@ async function loadCharges() {
     clear(table.tBodies[0]).append(emptyRow(head.length, error.message));
     return;
   }
-  $("charges-total").textContent = data.total ? `${data.total} charge${data.total === 1 ? "" : "s"}, ${fmtMoney(data.amount)}${data.total > data.charges.length ? ` (the latest ${data.charges.length} shown)` : ""}.` : "";
+  setTitleNote("charges-total", data.total ? `${countText(data.total, "charge")}, ${fmtMoney(data.amount)}${data.total > data.charges.length ? ` (the latest ${data.charges.length} shown)` : ""}` : "");
   if (!data.charges.length) {
     clear(table.tBodies[0]).append(emptyRow(head.length, "No charges here."));
     return;
   }
   clear(table.tBodies[0]).append(...data.charges.map((c) => {
-    const row = h("tr", { class: c.billed ? "" : "clickable" },
+    const open = !c.billed && canEditCharges() ? async () => { if (await editCharge(c)) loadCharges(); } : null;
+    const row = h("tr", { class: open ? "clickable" : null },
       h("td", { class: "nowrap small-text", text: dateText(c.date) }),
-      h("td", {}, h("strong", { text: c.companyName })),
+      h("td", {}, open ? rowLink(open, c.companyName) : h("strong", { text: c.companyName })),
       h("td", {}, c.description, c.notes ? h("div", { class: "muted small-text", text: c.notes }) : null),
-      h("td", { class: "nowrap small-text", text: `${c.quantity}${c.unit ? ` ${c.unit}${c.quantity === 1 || c.unit.endsWith("s") ? "" : "s"}` : ""}` }),
-      h("td", { class: "nowrap small-text", text: fmtMoney(c.rate) }),
-      h("td", { class: "nowrap", text: fmtMoney(c.amount) }),
+      h("td", { class: "num", text: `${c.quantity}${c.unit ? ` ${c.unit}${c.quantity === 1 || c.unit.endsWith("s") ? "" : "s"}` : ""}` }),
+      h("td", { class: "num", text: fmtMoney(c.rate) }),
+      h("td", { class: "num", text: fmtMoney(c.amount) }),
       h("td", { class: "small-text" }, c.invoiceId
         ? (canReadFinance() ? h("a", { href: `#invoice/${c.invoiceId}`, text: c.invoiceNumber || "Draft", onclick: (e) => e.stopPropagation() }) : c.invoiceNumber || "Draft")
         : h("span", { class: "badge warn", text: "Not invoiced" })));
-    if (!c.billed && canEditCharges()) row.addEventListener("click", async () => { if (await editCharge(c)) loadCharges(); });
+    if (open) row.addEventListener("click", open);
     return row;
   }));
 }

@@ -110,7 +110,7 @@ async function main() {
   cfg = (await deeC.get("/api/config")).data.access;
   check("security: with it among the roles, the queue and levels", (await deeC.get("/api/clearance/queue-count")).status === 200 && cfg.clearances === true);
   const prefs = (await deeC.get("/api/me/prefs")).data;
-  check("dashboard: starts with every role's modules", prefs.defaults.includes("clearanceQueue") && prefs.defaults.includes("badgeNeeded"));
+  check("dashboard: starts with every role's modules", prefs.defaults.includes("clearanceQueue") && prefs.defaults.includes("expected"));
 
   // --- administrators ---------------------------------------------------------------------------
   const adminId = (await admin.get("/api/auth/me")).data.user.id;

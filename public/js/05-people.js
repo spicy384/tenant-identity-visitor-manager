@@ -19,6 +19,7 @@ async function loadPeople() {
   peopleView.people = data.people;
   peopleView.query = q;
   drawPeople();
+  setTitleNote("people-note", q ? `${data.total} found` : $("people-inactive").checked ? countText(data.total, "person", "people") : `${data.total.toLocaleString("en-US")} active`);
   const from = data.total ? peopleView.offset + 1 : 0;
   $("people-page").textContent = `${from}-${peopleView.offset + data.people.length} of ${data.total}`;
   $("people-prev").disabled = peopleView.offset === 0;
@@ -29,7 +30,7 @@ async function loadPeople() {
 function drawPeople() {
   const table = $("people-table");
   const people = peopleView.people || [];
-  const fresh = peopleTable(people, { withCompany: true, onOpen: (p) => { location.hash = `#person/${p.id}`; }, onBadge: () => loadPeople(), selection: canEditDirectory() || isSecurity() ? peopleSelection : null }).querySelector("table");
+  const fresh = peopleTable(people, { withCompany: true, href: (p) => `#person/${p.id}`, onBadge: () => loadPeople(), selection: canEditDirectory() || isSecurity() ? peopleSelection : null }).querySelector("table");
   table.replaceChildren(...fresh.children);
   if (!people.length) clear(table.tBodies[0]).append(emptyRow(table.tHead.rows[0].cells.length, peopleView.query ? "Nobody matches." : "Nobody yet. Add a company, then its people."));
   renderPeopleActions();

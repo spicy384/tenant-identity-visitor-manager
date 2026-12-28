@@ -46,7 +46,7 @@ function visitsTable(visits, { showVisitor = true, onChange = () => {} } = {}) {
       h("td", { class: "small-text" }, v.checkedOutAt
         ? [h("span", { class: "nowrap" }, leftAt(v), v.timeChanged?.out ? changedMark(v, open) : null), h("div", { class: "muted", text: leftHow(v) })]
         : h("span", { class: "badge ok", text: "In the building" })),
-      showVisitor ? h("td", {}, h("a", { href: `#visitor/${v.visitorId}`, text: visitorName(v.visitor) }), v.visitor.organization ? h("div", { class: "muted small-text", text: v.visitor.organization }) : null) : null,
+      showVisitor ? h("td", {}, rowLink(`#visitor/${v.visitorId}`, visitorName(v.visitor)), v.visitor.organization ? h("div", { class: "muted small-text", text: v.visitor.organization }) : null) : null,
       h("td", {}, v.companyName || "", v.detailsChanged ? [" ", detailsChangedMark(v, open)] : null, v.purpose ? h("div", { class: "muted small-text", text: v.purpose }) : null),
       h("td", { text: v.hostName || "" }),
       seesBadges ? h("td", { class: "small-text" }, (v.badges || []).length
@@ -387,6 +387,7 @@ async function loadVisits() {
     clear(table.tBodies[0]).append(emptyRow(1, error.message));
     return;
   }
+  setTitleNote("visits-note", countText(data.total, "visit"));
   const fresh = visitsTable(data.visits, { onChange: loadVisits }).querySelector("table");
   table.replaceChildren(...fresh.children);
   const from = data.total ? visitsView.offset + 1 : 0;

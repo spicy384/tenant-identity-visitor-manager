@@ -42,15 +42,16 @@ function createPrefs({ db, access, themes = { has: (id) => id === STANDARD_THEME
     insuranceExpiring: (ctx) => access.canReadFacilities(ctx) || access.canReadFinance(ctx),
     overdueInvoices: (ctx) => access.canReadFinance(ctx)
   };
-  // What each role starts with, in order (only the modules it may see are kept).
+  // What each role starts with, in order (only the modules it may see are kept). Not badgeNeeded,
+  // which anyone may add: the banner on every page has the same names.
   const DEFAULTS = {
     security: ["clearanceQueue", "alarms", "rechecks", "debriefed", "badgesOut", "temporaryOut", "here"],
     responder: ["alarms", "guardReports"],
-    admin: ["here", "expected", "badgeNeeded", "rechecks", "badgesOut", "temporaryOut", "tenants", "occupancy", "overdueInvoices", "leasesEnding", "leaseNotices", "roomRentals", "insurance"],
+    admin: ["here", "expected", "rechecks", "badgesOut", "temporaryOut", "tenants", "occupancy", "overdueInvoices", "leasesEnding", "leaseNotices", "roomRentals", "insurance"],
     contracts: ["leaseNotices", "roomRentals", "leasesEnding", "insurance", "tenants", "occupancy"],
     finance: ["overdueInvoices", "leasesEnding", "insurance", "occupancy", "tenants"],
-    manager: ["badgeNeeded", "expected", "here", "review", "badgesOut", "temporaryOut", "tenants", "occupancy", "leasesEnding", "leaseNotices", "roomRentals", "insuranceExpiring", "insurance", "overdueInvoices"],
-    other: ["badgeNeeded", "expected", "here", "review", "badgesOut", "temporaryOut", "tenants", "occupancy", "leasesEnding", "insurance", "overdueInvoices"]
+    manager: ["here", "expected", "review", "badgesOut", "temporaryOut", "tenants", "occupancy", "leasesEnding", "leaseNotices", "roomRentals", "insuranceExpiring", "insurance", "overdueInvoices"],
+    other: ["here", "expected", "review", "badgesOut", "temporaryOut", "tenants", "occupancy", "leasesEnding", "insurance", "overdueInvoices"]
   };
 
   const available = (ctx) => Object.keys(MODULES).filter((id) => MODULES[id](ctx));

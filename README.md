@@ -22,7 +22,7 @@ The design and decisions are in [PLAN.md](PLAN.md).
 - **Home** has a search box at the top for those who see the directory: as you type it lists the
   people and companies that match (at the chosen site), and choosing one opens it. Below it is each
   person's dashboard. **Customize** adds and removes modules, and they can be dragged into
-  any order: who
+  any order, and those with nothing to show fold into one **All clear** line beneath: who
   is in the building, who is expected today, visitors whose check-in the desk must finish, visitors to
   check, badges out past their time (each with **Return**, to take it back there), the temporary badges out
   (who has each and when it is due back, those overdue first, each with **Return** too), a quick list of tenants, offices by status with the space
@@ -278,7 +278,7 @@ The design and decisions are in [PLAN.md](PLAN.md).
      a box that narrows the list as a number is typed ("40001" finds 101-40001): the free ones
      first, to pick from, then the rest, each marked with why it can't be given (With Jane Doe,
      Lost, Retired, Expired) and not to be picked. The desk picks
-     the badge in its hand, or types its number, and presses **Issue badge** (Enter does too).
+     the badge in its hand, or types its number, and presses **Give V-012** (the button names the badge; Enter does too).
      Nothing is picked for it: typing chooses a badge only when the number is exactly one of
      them, or leaves just one. It must be an active visitor badge, valid at the site, that the
      visitor may hold.
@@ -288,7 +288,7 @@ The design and decisions are in [PLAN.md](PLAN.md).
      their clearance covers isn't listed, but can still be given by typing its whole number.
      A visitor whose clearance doesn't count (not validated by Security, or due a re-check)
      has a note saying so, and can be
-     sent to Security from here (**Request clearance validation**). **No badge needed**
+     sent to Security from here (**Request validation**). **No badge needed**
      (audited) finishes without one.
 
   Until the badge is given, **Back** (or the Confirm and ID steps at the top) goes back to
@@ -302,9 +302,10 @@ The design and decisions are in [PLAN.md](PLAN.md).
   the visit isn't in the log, and an event they were expected at expects them again. The audit
   log keeps who canceled it and why. A finished check-in can't be canceled; check them out.
 - **Complete check-in**: a visitor who checks themselves in at a kiosk is told to show their ID
-  at the desk. A bright banner at the top of every page, and the Complete check-in module on
-  Home, show them to staff who give badges out at that site (and the site chosen in the
-  header): who, which kiosk, when, whom they are visiting and why. **Check ID** opens the
+  at the desk. A bright banner at the top of every page (and the Complete check-in module, which
+  Customize adds to Home) shows them to staff who give badges out at that site (and the site chosen in the
+  header): who and, with more than one site, at which one; pointing at a name adds which kiosk,
+  when, whom they are visiting and why. **Check ID** opens the
   check-in at the ID step (at Confirm first if something is missing, such as the point of
   contact), and **Give badge** at the badge step once their ID is checked. It clears once
   they have a badge, need none, or check out. Pages check every 15 seconds.

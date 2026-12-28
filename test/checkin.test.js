@@ -155,6 +155,8 @@ async function main() {
   check("badge: typed in (any case), given, and the check-in is done", r.status === 200 && r.data.badge.number === "V-1" && r.data.badge.holder.visitId === annVisit.id
     && (await desk.get(`/api/visits?status=open`)).data.visits.find((v) => v.id === annVisit.id).checkinStage === "done"
     && !(await desk.get("/api/visits/badge-needed")).data.visits.some((v) => v.visitId === annVisit.id));
+  const annOpen = (await desk.get("/api/visits?status=open")).data.visits.find((v) => v.id === annVisit.id);
+  check("badge: someone in the building is listed with the badge they hold, and its image (none set here)", annOpen.heldBadges.length === 1 && annOpen.heldBadges[0].label === "V-1" && annOpen.heldBadges[0].template === null, JSON.stringify(annOpen.heldBadges));
   check("badge: the visit is done, so there's no more badge step for it", (await desk.post(`/api/visits/${annVisit.id}/badge`, { badgeId: v2.id })).status === 409 && (await desk.get(`/api/visits/${annVisit.id}/badge-plan`)).status === 409);
   check("id: once the badge is given, the check-in stands", (await desk.post(`/api/visits/${annVisit.id}/verify-id`, { idType: "CAC" })).status === 409);
   check("badge: a badge that's out is refused", (await desk.post(`/api/visits/${techVisit.id}/badge`, { badgeId: v1.id })).status === 409);
@@ -372,6 +374,9 @@ async function main() {
   const visitReader = await as("visitreader", vrPw);
   r = await visitReader.get(`/api/visits?visitorId=${tia.id}`);
   check("badge: not to those who don't see badges", r.status === 200 && r.data.visits[0].badges === undefined, JSON.stringify(r.data).slice(0, 200));
+  r = await visitReader.get("/api/visits?status=open");
+  check("badge: nor the badges held by those in the building", r.data.visits.length > 0 && r.data.visits.every((v) => v.heldBadges === undefined), JSON.stringify(r.data).slice(0, 200));
+  check("badge: a visit that is over holds none", (await visitOf(tia.id)).heldBadges === undefined);
   // --- a badge reserved on a guest's record, shown with them at the event ---------------------------
   const keptA = (await security.post("/api/badges", { number: "KEPT-A", type: "visitor" })).data.badge;
   const keptB = (await security.post("/api/badges", { number: "KEPT-B", type: "visitor" })).data.badge;

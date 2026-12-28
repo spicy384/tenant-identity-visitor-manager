@@ -94,10 +94,32 @@ function mailDateQuery(prefix) {
 
 // --- alarms ----------------------------------------------------------------------------------------
 
-/** What an alarm came to, in a line: who disarmed it, who verified, dispatch. */
-function alarmOutcomeText(a) {
+// Letters the monitoring center means as letters, kept as capitals.
+const ALARM_LETTERS = new Set(["AC", "DC", "CO", "ID", "IP", "RF", "UL", "HVAC", "SCIF", "LTE", "VPN"]);
+/** What the monitoring center writes in capitals, as a sentence: "BURGLARY ALARM" is "Burglary alarm". */
+function sentenceCase(text) {
+  const t = String(text || "");
+  if (!t || t !== t.toUpperCase()) return t;
+  const words = t.replace(/[A-Z]+/g, (w) => (ALARM_LETTERS.has(w) ? w : w.toLowerCase()));
+  return words.replace(/[a-z]/i, (c) => c.toUpperCase());
+}
+/** Someone the panel names in capitals, as a name: "LEE EXAMPLE" is "Lee Example". The full log keeps it as it came. */
+const alarmPerson = (name) => (name && name === name.toUpperCase() ? name.toLowerCase().replace(/(^|[\s'’-])\p{L}/gu, (c) => c.toUpperCase()) : name);
+const alarmName = (event) => sentenceCase(event) || "Alarm";
+/** Whether anyone was sent: "No dispatch requested" is not. */
+const wasDispatched = (dispatch) => Boolean(dispatch) && !/\bno(t)?\b/i.test(dispatch);
+
+/** The center's 24-hour times in a text as the rest of the app shows them: "13:42:10" is "1:42:10 PM" (seconds off: "1:42 PM"). */
+function alarmClock(text, { seconds = true } = {}) {
+  return String(text || "").replace(/\b([01]?\d|2[0-3]):([0-5]\d)(:[0-5]\d)?\b(?!\s*[AP]M)/gi, (all, hh, mm, ss) => `${Number(hh) % 12 || 12}:${mm}${seconds && ss ? ss : ""} ${Number(hh) < 12 ? "AM" : "PM"}`);
+}
+
+/** What an alarm came to: a dispatch first, in red; under it who disarmed it and who verified. */
+function alarmOutcomeCell(a) {
   const o = a.outcome || {};
-  return [o.disarmedBy ? `Disarmed by ${o.disarmedBy}` : null, o.verifiedBy ? `verified by ${o.verifiedBy}` : null, o.dispatch || null].filter(Boolean).join(" · ") || (o.cleared ? "Cleared" : "");
+  const who = [o.disarmedBy ? `Disarmed by ${alarmPerson(o.disarmedBy)}` : null, o.verifiedBy ? `${o.disarmedBy ? "verified" : "Verified"} by ${alarmPerson(o.verifiedBy)}` : null].filter(Boolean).join(", ");
+  const what = o.dispatch ? sentenceCase(o.dispatch) : o.cleared ? "Cleared" : null;
+  return [what ? h(wasDispatched(o.dispatch) ? "span" : "div", { class: wasDispatched(o.dispatch) ? "badge bad" : null, text: what }) : null, who ? h("div", { class: "muted small-text", text: who }) : null];
 }
 
 function showAlarms() {
@@ -109,7 +131,8 @@ function showAlarms() {
 
 async function loadAlarms() {
   const table = $("alarms-table");
-  const head = ["", "Received", "Alarm", "Where", "What it came to", ...(multiSite() ? ["Site"] : [])];
+  showFilterCounts();
+  const head = ["", "Received", "Alarm", "Where", "Outcome", ...(multiSite() ? ["Site"] : [])];
   table.tHead.replaceChildren(h("tr", {}, head.map((t) => h("th", { text: t }))));
   const view = secMailView.alarms;
   let data;
@@ -122,18 +145,19 @@ async function loadAlarms() {
   // The kinds of alarm that have come in; one chosen stays offered.
   const eventPick = $("alarms-event");
   const eventChosen = eventPick.value;
-  eventPick.replaceChildren(h("option", { value: "", text: "Every kind of alarm" }), ...[...new Set([...data.events, ...(eventChosen ? [eventChosen] : [])])].sort().map((e) => h("option", { value: e, text: e })));
+  eventPick.replaceChildren(h("option", { value: "", text: "Every kind of alarm" }), ...[...new Set([...data.events, ...(eventChosen ? [eventChosen] : [])])].sort().map((e) => h("option", { value: e, text: alarmName(e) })));
   eventPick.value = eventChosen;
+  setTitleNote("alarms-note", data.unread.alarms ? `${data.unread.alarms} not opened yet` : data.total ? "All opened" : "");
   $("alarms-hint").textContent = state.config.securityMail?.mailbox
-    ? "Alarm notices from the monitoring center come in from the shared mailbox every few minutes. Bold ones haven't been opened yet."
+    ? "New notices from the monitoring center come in from the shared mailbox every few minutes. Bold ones haven't been opened yet."
     : !isSecurity() ? "Alarm notices from the monitoring center, as Security adds them. Bold ones haven't been opened yet."
     : "No mailbox is set up yet (an administrator does that under Settings > Security mail), so add alarm emails here from a file: drag them out of Outlook and save them.";
   const rows = data.alarms.map((a) => h("tr", { class: mailRowClass(a), onclick: () => { location.hash = `#alarm/${a.id}`; } },
     unreadDot(a),
     h("td", { class: "nowrap", text: fmtDateTime(a.receivedAt) }),
-    h("td", {}, h("strong", { text: a.event || "Alarm" }), a.zone ? h("div", { class: "muted small-text", text: `Zone ${a.zone}${a.zoneName ? ` · ${a.zoneName}` : ""}${a.area ? ` · Area ${a.area}` : ""}` }) : null),
-    h("td", {}, h("span", { text: a.accountName || "" }), h("div", { class: "muted small-text mono", text: a.account || "" })),
-    h("td", { class: "small-text", text: alarmOutcomeText(a) }),
+    h("td", {}, rowLink(`#alarm/${a.id}`, alarmName(a.event)), a.zone ? h("div", { class: "muted small-text", text: [`Zone ${a.zone}`, a.zoneName, a.area ? `Area ${a.area}` : null].filter(Boolean).join(", ") }) : null),
+    h("td", {}, h("span", { text: a.accountName || "" }), h("div", { class: "muted small-text", text: a.account || "" })),
+    h("td", {}, alarmOutcomeCell(a)),
     multiSite() ? h("td", { class: a.siteName ? "small-text" : "small-text muted", text: a.siteName || "Not placed" }) : null));
   clear(table.tBodies[0]).append(...(rows.length ? rows : [emptyRow(head.length, $("alarms-search").value.trim() || eventChosen || $("alarms-from").value || $("alarms-to").value ? "No alarms match." : $("alarms-unread").checked ? "Every alarm has been opened." : "No alarms yet.")]));
   secMailPager("alarms", view, data.alarms.length, data.total);
@@ -186,50 +210,60 @@ async function openAlarm(id) {
   const logFilter = rowFilter({
     list: a.log || [],
     placeholder: "Search time, action, phone, person or notes",
-    words: (e) => [e.time, e.action, e.phone, e.who, e.disposition, e.comment],
+    words: (e) => [e.time, alarmClock(e.time), e.action, e.phone, e.who, e.disposition, e.comment],
     render: (rows) => h("div", { class: "table-wrap" }, h("table", { class: "table compact" },
       h("thead", {}, h("tr", {}, ["Time", "Event or action", "Phone", "Point or person", "Notes"].map((t) => h("th", { text: t })))),
       h("tbody", {}, rows.map((e) => h("tr", {},
-        h("td", { class: "mono nowrap", text: e.time }),
+        h("td", { class: "num", text: alarmClock(e.time) }),
         h("td", { text: e.action }),
-        h("td", { class: "mono", text: e.phone || "" }),
+        h("td", { class: "nowrap", text: e.phone || "" }),
         h("td", { text: e.who || "" }),
         h("td", { class: "small-text", text: [e.disposition, e.comment].filter(Boolean).join(" · ") }))))))
   });
+  const s = a.summary || {};
+  const at = (time) => (time ? alarmClock(time, { seconds: false }) : null);
+  const result = (label, value, under, { bad = false } = {}) => h("div", {}, h("dt", { text: label }), h("dd", { class: bad ? "is-bad" : null, text: value }), under ? h("dd", { class: "muted", text: under }) : null);
+  const sent = wasDispatched(s.dispatch);
   const body = h("div", { class: "stack" },
-    h("div", { class: "mail-banner" },
-      h("div", { class: "mail-banner-title", text: a.event || "Alarm" }),
-      h("div", { class: "muted", text: [a.zone ? `Zone ${a.zone}${a.zoneName ? `, ${a.zoneName}` : ""}` : null, a.area ? `Area ${a.area}` : null, a.when].filter(Boolean).join(" · ") })),
-    h("dl", { class: "facts inline-facts" },
-      fact("Account", [a.accountName, a.account].filter(Boolean).join(" · ")),
-      fact("Address", a.address?.join(", ")),
-      multiSite() ? fact("Site", alarm.siteName || "Not placed at a site yet") : null,
-      fact("Reference", a.reference ? `#${a.reference}${a.eventNumber ? ` (event #${a.eventNumber})` : ""}` : null),
-      fact("Monitoring", [a.center, a.centerPhone].filter(Boolean).join(" · ")),
-      fact("Received", fmtDateTime(alarm.receivedAt)),
-      fact("First opened", alarm.readAt ? `${fmtDateTime(alarm.readAt)}${alarm.readBy ? ` by ${alarm.readBy}` : ""}` : "Now")),
-    h("div", { class: "panel" },
-      h("h3", { text: "What happened" }),
+    h("p", { class: "muted", text: [a.zoneName || (a.zone ? `Zone ${a.zone}` : null), a.accountName, alarmClock(a.when, { seconds: false })].filter(Boolean).join(", ") }),
+    // How it came out, before how it went.
+    h("dl", { class: "mail-outcome" },
+      result("Disarmed", alarmPerson(s.disarmedBy) || (s.disarmedAt ? "Yes" : "Not logged"), at(s.disarmedAt)),
+      result("Verified", alarmPerson(s.verified?.[0]?.who) || (s.verified?.length ? "Yes" : "Nobody"), at(s.verified?.[0]?.time)),
+      result("Dispatch", sent ? sentenceCase(s.dispatch) : s.dispatch ? "Not requested" : "Not logged", s.clearedAt ? `Cleared ${at(s.clearedAt)}` : null, { bad: sent })),
+    h("div", {},
+      h("h4", { class: "block-title", text: "What happened" }),
       steps.length
         ? h("ol", { class: "mail-steps" }, steps.map((st) => h("li", { class: `tone-${st.tone}` },
-          h("span", { class: "mail-step-time mono", text: st.time }),
+          h("span", { class: "mail-step-time", text: alarmClock(st.time) }),
           h("div", {}, h("div", { text: st.text }), st.note ? h("div", { class: "muted small-text", text: st.note }) : null))))
         : h("p", { class: "muted", text: "The log has nothing to sum up; every step is below." })),
+    h("details", { class: "mail-more" },
+      h("summary", { text: "Account, address and reference" }),
+      h("dl", { class: "facts inline-facts" },
+        fact("Account", [a.accountName, a.account].filter(Boolean).join(", ")),
+        fact("Address", a.address?.join(", ")),
+        multiSite() ? fact("Site", alarm.siteName || "Not placed at a site yet") : null,
+        fact("Zone", [a.zone, a.zoneName, a.area ? `Area ${a.area}` : null].filter(Boolean).join(", ")),
+        fact("Reference", a.reference ? `#${a.reference}${a.eventNumber ? ` (event #${a.eventNumber})` : ""}` : null),
+        fact("Monitoring", [a.center, a.centerPhone].filter(Boolean).join(", ")),
+        fact("Received", fmtDateTime(alarm.receivedAt)),
+        fact("First opened", alarm.readAt ? `${fmtDateTime(alarm.readAt)}${alarm.readBy ? ` by ${alarm.readBy}` : ""}` : "Now"))),
     h("details", { class: "mail-more" },
       h("summary", { text: `Every step the monitoring center logged (${(a.log || []).length})` }),
       logFilter.tools,
       logFilter.body),
     a.link ? h("p", { class: "muted small-text" }, "More detail is in the monitoring center's own site: ", h("a", { href: a.link, target: "_blank", rel: "noopener noreferrer", text: a.link })) : null);
   await openDialog({
-    title: [a.event || "Alarm", a.accountName].filter(Boolean).join(": "),
+    title: alarmName(a.event),
     body,
     wide: true,
     actions: [
       { label: "Mark unread", kind: "secondary", onClick: async () => { await markSecurityMailRead("alarms", id, false); if (state.view === "alarms") loadAlarms(); return true; } },
-      { label: "Close", value: null, kind: "primary" }
+      { label: "Close", value: null, kind: "secondary" }
     ]
   });
-  if (location.hash === `#alarm/${id}`) history.replaceState(null, "", "#alarms");
+  if (location.hash === `#alarm/${id}`) leaveRecord("alarm", "#alarms");
 }
 
 $("alarms-search").addEventListener("input", debounce(() => { secMailView.alarms.offset = 0; loadAlarms(); }, 250));
@@ -256,6 +290,7 @@ function showGuardReports() {
 
 async function loadGuardReports() {
   const table = $("guard-table");
+  showFilterCounts();
   const head = ["", "Report", "Site", "Officers", "Activity", "Needs a look", ...(multiSite() ? ["Placed at"] : [])];
   table.tHead.replaceChildren(h("tr", {}, head.map((t) => h("th", { text: t }))));
   const view = secMailView.guard;
@@ -266,16 +301,18 @@ async function loadGuardReports() {
     clear(table.tBodies[0]).append(emptyRow(head.length, error.message));
     return;
   }
+  setTitleNote("guard-note", data.unread.reports ? `${data.unread.reports} not opened yet` : data.total ? "All opened" : "");
   const rows = data.reports.map((r) => h("tr", { class: mailRowClass(r), onclick: () => { location.hash = `#guard-report/${r.id}`; } },
     unreadDot(r),
-    h("td", {}, h("strong", { text: guardDateText(r.date) || fmtDate(r.receivedAt) }), r.range ? h("div", { class: "muted small-text", text: r.range }) : null),
+    h("td", {}, rowLink(`#guard-report/${r.id}`, guardDateText(r.date) || fmtDate(r.receivedAt)), r.range ? h("div", { class: "muted small-text", text: r.range }) : null),
     h("td", {}, h("span", { text: r.site || "" }), r.company ? h("div", { class: "muted small-text", text: r.company }) : null),
     h("td", { class: "small-text", text: r.officers.join(", ") }),
-    h("td", { class: "small-text", text: `${r.reports} ${r.reports === 1 ? "report" : "reports"} · ${r.tours} ${r.tours === 1 ? "tour" : "tours"}` }),
+    h("td", { class: "small-text", text: `${r.reports} ${r.reports === 1 ? "report" : "reports"}, ${r.tours} ${r.tours === 1 ? "tour" : "tours"}` }),
     h("td", {},
       r.incidents ? h("span", { class: "badge bad", text: `${r.incidents} ${r.incidents === 1 ? "incident" : "incidents"}` }) : null,
       r.missed ? h("span", { class: "badge warn", text: `${r.missed} missed` }) : null,
-      r.answeredNo ? h("span", { class: "badge muted", text: `${r.answeredNo} answered No` }) : null),
+      r.answeredNo ? h("span", { class: "badge muted", text: `${r.answeredNo} answered No` }) : null,
+      r.incidents || r.missed || r.answeredNo ? null : h("span", { class: "muted", text: "Nothing" })),
     multiSite() ? h("td", { class: r.siteName ? "small-text" : "small-text muted", text: r.siteName || "Not placed" }) : null));
   clear(table.tBodies[0]).append(...(rows.length ? rows : [emptyRow(head.length, $("guard-search").value.trim() || $("guard-needs").value || $("guard-from").value || $("guard-to").value ? "No guard reports match." : $("guard-unread").checked ? "Every report has been opened." : "No guard reports yet.")]));
   secMailPager("guard", view, data.reports.length, data.total);
@@ -356,10 +393,10 @@ async function openGuardReport(id) {
     full: true,
     actions: [
       { label: "Mark unread", kind: "secondary", onClick: async () => { await markSecurityMailRead("guard-reports", id, false); if (state.view === "guard-reports") loadGuardReports(); return true; } },
-      { label: "Close", value: null, kind: "primary" }
+      { label: "Close", value: null, kind: "secondary" }
     ]
   });
-  if (location.hash === `#guard-report/${id}`) history.replaceState(null, "", "#guard-reports");
+  if (location.hash === `#guard-report/${id}`) leaveRecord("guard-report", "#guard-reports");
 }
 
 $("guard-search").addEventListener("input", debounce(() => { secMailView.guard.offset = 0; loadGuardReports(); }, 250));

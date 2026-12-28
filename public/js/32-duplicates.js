@@ -39,7 +39,7 @@ async function showDuplicates() {
     h("td", {}, h("a", { href: `#person/${person.id}` }, h("strong", { text: personName(person) })), h("div", { class: "muted small-text", text: personLine(person) })),
     h("td", { class: "small-text" }, h("span", { class: `badge duplicate-strength ${STRENGTHS[strength].cls}`, text: STRENGTHS[strength].label }), h("div", { class: "muted", text: signsText(signs) })),
     h("td", {}, h("div", { class: "btn-row" },
-      h("button", { type: "button", class: "primary small", text: "Merge…", "aria-label": `Merge the visitor ${visitorName(visitor)} into ${personName(person)}`, onclick: async () => {
+      h("button", { type: "button", class: "do small", text: "Merge…", "aria-label": `Merge the visitor ${visitorName(visitor)} into ${personName(person)}`, onclick: async () => {
         if (await mergeIntoPerson(visitor.id, person.id)) showDuplicates();
       } }),
       h("button", { type: "button", class: "secondary small", text: "Different people", "aria-label": `${visitorName(visitor)} and ${personName(person)} are different people`, onclick: async () => {
@@ -251,7 +251,7 @@ async function moveToPeople(visitor) {
 /** Opens a person in place of the visitor they were, so Back goes to the list. */
 function goToPerson(id) {
   if (location.hash.startsWith("#visitor/")) {
-    history.replaceState(null, "", `#person/${id}`);
+    replaceAddress(`#person/${id}`);
     route();
   } else {
     location.hash = `#person/${id}`;

@@ -30,6 +30,11 @@ function templateImg(ref, { large = false, alt = "Badge image" } = {}) {
   return ref ? h("img", { class: large ? "badge-template-large" : "badge-thumb", src: `/api/badge-templates/${encodeURIComponent(ref)}/image`, alt, loading: "lazy" }) : null;
 }
 
+/** A badge to look at: the blank template uploaded for its kind and level, and its number beside it (or under it). With no template, the number alone. */
+function badgeTag(b, { under = false } = {}) {
+  return h("span", { class: `badge-tag${under ? " under" : ""}` }, templateImg(b.template, { alt: "" }), h("span", { text: b.label ?? b.number }));
+}
+
 /** The template kind for a badge type: visitor badges have their own image, the rest the tenant one. */
 const templateKind = (type) => (type === "visitor" ? "visitor" : "tenant");
 
@@ -97,6 +102,88 @@ function badgePicker(list, { suggested = null, allowNone = false, label = "Badge
     onChange();
   });
   return { node: h("div", { class: "stack badge-pick-find" }, filter, node, none), value, chosen, filter };
+}
+
+/**
+ * Badges to pick one from by its number, as a grid: each one's picture with the number under
+ * it, those that can be given first, then the rest dimmed with why not (their `unavailable`).
+ * The box above narrows it to the numbers that have what is typed. Nothing is chosen for the
+ * person: they click the badge in their hand, or type (or scan) its number, which picks the one
+ * it names, or the only one left. In the grid the arrow keys move between badges.
+ * at: where they are, for the count ("Harbor Point"). onChange() runs whenever the choice or
+ * what is typed may have changed. Returns { node, box (the number box), typed(), chosen()
+ * (the badge or null), left() (how many free ones what is typed leaves), gone() (the badge
+ * that can't be given whose number was typed, or null) }.
+ */
+function badgeGrid(list, { label = "Badges", at = null, onChange = () => {} } = {}) {
+  const plain = (t) => String(t ?? "").toLowerCase().replace(/[\s-]+/g, "");
+  const byNumber = (a, b) => String(a.label).localeCompare(String(b.label), undefined, { numeric: true });
+  const free = list.filter((b) => !b.unavailable).sort(byNumber);
+  const out = list.filter((b) => b.unavailable).sort(byNumber);
+  let chosen = null;
+  // Picked by typing: let go of again when what is typed no longer names it.
+  let byTyping = false;
+  // Not told of the first drawing: whoever asked for the grid doesn't have it yet.
+  let ready = false;
+  const changed = () => { if (ready) onChange(); };
+  const about = (b) => [badgeLevelText(b), multiSite() ? badgeSitesText(b) : null].filter(Boolean).join(" · ");
+  const buttons = free.map((b) => h("button", { type: "button", "aria-pressed": "false", tabindex: "-1", title: about(b) || null, onclick: () => choose(chosen === b ? null : b) }, badgeTag(b, { under: true }), reservedTag(b)));
+  const offs = out.map((b) => h("div", { class: "badge-off" }, badgeTag(b, { under: true }), h("span", { text: b.unavailable })));
+  const grid = h("div", { class: "badge-grid", role: "group", "aria-label": label }, buttons, offs);
+  const box = h("input", { type: "search", placeholder: "Type or scan a badge number", autocomplete: "off", "aria-label": "Badge number" });
+  const count = h("p", { class: "muted small-text", role: "status" });
+  const none = h("p", { class: "muted small-text", role: "status", hidden: true });
+  const typed = () => box.value.trim();
+  const names = (b) => [plain(b.label), plain(b.number)];
+  const has = (b) => !typed() || names(b).some((n) => n.includes(plain(typed())));
+  const left = () => free.filter(has).length;
+  const gone = () => (typed() ? out.find((b) => names(b).includes(plain(typed()))) || null : null);
+  const shown = () => buttons.filter((b) => !b.hidden);
+  // One stop for the Tab key: the badge chosen, else the first shown.
+  const oneStop = () => {
+    const stop = buttons[free.indexOf(chosen)] || shown()[0];
+    for (const b of buttons) b.tabIndex = b === stop ? 0 : -1;
+  };
+  function choose(b, { typing = false } = {}) {
+    chosen = b;
+    byTyping = Boolean(b) && typing;
+    buttons.forEach((x, i) => x.setAttribute("aria-pressed", String(free[i] === b)));
+    oneStop();
+    changed();
+  }
+  function narrow() {
+    const q = plain(typed());
+    buttons.forEach((b, i) => { b.hidden = !has(free[i]); });
+    offs.forEach((b, i) => { b.hidden = !has(out[i]); });
+    const n = left();
+    count.textContent = !free.length ? "" : q ? `${n} of ${free.length} free ${free.length === 1 ? "badge matches" : "badges match"}`
+      : `${free.length} free${out.length ? ` of ${list.length}` : ""}${at ? ` at ${at}` : ""}`;
+    const off = gone();
+    none.textContent = off ? `${off.label} can't be given: ${off.unavailable.replace(/^(With|They|Lost|Retired|Expired|Not)/, (w) => w.toLowerCase())}.`
+      : "None of the free badges has that number. You can still give it as typed; it is checked then.";
+    none.hidden = !q || (n > 0 && !off) || !list.length;
+    grid.hidden = !list.length || (Boolean(q) && !n && !offs.some((b) => !b.hidden));
+    const exact = q ? free.find((b) => names(b).includes(q)) || (n === 1 ? free.find(has) : null) : null;
+    if (exact) choose(exact, { typing: true });
+    else if (chosen && (byTyping || !has(chosen))) choose(null);
+    else { oneStop(); changed(); }
+  }
+  box.addEventListener("input", narrow);
+  grid.addEventListener("keydown", (e) => {
+    const all = shown();
+    const i = all.indexOf(e.target.closest("button"));
+    if (i < 0) return;
+    const across = all.filter((b) => b.offsetTop === all[0].offsetTop).length;
+    const to = { ArrowRight: i + 1, ArrowLeft: i - 1, ArrowDown: i + across, ArrowUp: i - across, Home: 0, End: all.length - 1 }[e.key];
+    if (to === undefined) return;
+    e.preventDefault();
+    if (!all[to]) return;
+    for (const b of all) b.tabIndex = b === all[to] ? 0 : -1;
+    all[to].focus();
+  });
+  narrow();
+  ready = true;
+  return { node: h("div", {}, h("div", { class: "badge-choose-find" }, box, count), grid, none), box, typed, chosen: () => chosen, left, gone };
 }
 
 /**
@@ -292,28 +379,30 @@ async function lendBadgeDialog() {
 async function loadBadges() {
   const table = $("badges-table");
   showFilterCounts();
-  const head = ["Facility code", "Badge", "Type", "Clearance level", ...(multiSite() ? ["Valid at"] : []), "Expires", "Status", "Held by", "Since"];
   const picking = canManageBadges();
   const all = h("input", { type: "checkbox", "aria-label": "Choose every badge on this page" });
-  table.tHead.replaceChildren(h("tr", {}, picking ? h("th", { class: "pick-cell" }, all) : null, head.map((t) => h("th", { text: t }))));
-  if (picking) head.push("");
   const q = $("badges-search").value.trim();
   let data;
   try {
     data = await api(`/api/badges?${new URLSearchParams({ limit: String(BADGES_PAGE), offset: String(badgesView.offset), ...(q ? { q } : {}), ...($("badges-type").value ? { type: $("badges-type").value } : {}), ...($("badges-state").value ? { state: $("badges-state").value } : {}), ...siteQuery() })}`);
   } catch (error) {
-    clear(table.tBodies[0]).append(emptyRow(head.length, error.message));
+    clear(table.tBodies[0]).append(emptyRow(1, error.message));
     return;
   }
+  // Facility codes only where some badge has one.
+  const codes = data.badges.some((b) => b.facilityCode);
+  const head = ["Badge", ...(codes ? ["Facility code"] : []), "Type", "Clearance level", ...(multiSite() ? ["Valid at"] : []), "Expires", "Status", "Held by", "Since"];
+  table.tHead.replaceChildren(h("tr", {}, picking ? h("th", { class: "pick-cell" }, all) : null, headCells(head)));
+  if (picking) head.push("");
   const boxes = [];
   const rows = data.badges.map((b) => {
     const box = picking ? h("input", { type: "checkbox", "aria-label": `Choose badge ${b.label}` }) : null;
     const row = h("tr", { class: `clickable${b.status !== "active" ? " inactive" : ""}${badgesView.picked.has(b.id) ? " is-picked" : ""}` },
       picking ? h("td", { class: "pick-cell", onclick: (e) => e.stopPropagation() }, box) : null,
-      h("td", { class: "mono", text: b.facilityCode || "" }),
-      h("td", {}, h("strong", { class: "mono", text: b.number }), b.temporary ? h("span", { class: "badge muted", text: "Temporary" }) : null),
+      h("td", {}, h("a", { class: "badge-link", href: `#badge/${b.id}`, onclick: (e) => e.stopPropagation() }, badgeTag({ ...b, label: b.number })), b.temporary ? h("span", { class: "badge muted", text: "Temporary" }) : null),
+      codes ? h("td", { text: b.facilityCode || "" }) : null,
       h("td", { text: BADGE_TYPE_LABELS[b.type] }),
-      h("td", { class: "small-text" }, h("span", { class: "with-thumb" }, templateImg(b.template), h("span", { text: badgeLevelText(b) }))),
+      h("td", { text: badgeLevelText(b) }),
       multiSite() ? h("td", { class: "small-text", text: badgeSitesText(b) }) : null,
       h("td", { class: "small-text" }, badgeExpiryCell(b)),
       h("td", {}, badgeStateBadge(b)),
@@ -340,6 +429,13 @@ async function loadBadges() {
   renderBadgeActions();
   clear(table.tBodies[0]).append(...(rows.length ? rows : [emptyRow(head.length, q || $("badges-state").value || $("badges-type").value ? "No badges match." : "No badges yet. Add one, or a range of them.")]));
   const from = data.total ? badgesView.offset + 1 : 0;
+  const filtered = Boolean(q || $("badges-state").value);
+  const base = { ...($("badges-type").value ? { type: $("badges-type").value } : {}), ...siteQuery() };
+  // How many there are, and how many of them are out (its own question: the page is only some of them).
+  if (filtered) setTitleNote("badges-note", `${data.total} found`);
+  else api(`/api/badges?${new URLSearchParams({ ...base, state: "assigned", limit: "1" })}`)
+    .then((out) => setTitleNote("badges-note", data.total ? `${countText(data.total, "badge")}, ${out.total} out` : ""))
+    .catch(() => setTitleNote("badges-note", countText(data.total, "badge")));
   $("badges-page").textContent = `${from}-${badgesView.offset + data.badges.length} of ${data.total}`;
   $("badges-prev").disabled = badgesView.offset === 0;
   $("badges-next").disabled = badgesView.offset + BADGES_PAGE >= data.total;
@@ -598,7 +694,7 @@ async function openBadge(id, onChange = () => {}) {
     toast(error.message, "error");
     return again();
   }
-  if (location.hash.startsWith("#badge/")) history.back();
+  leaveRecord("badge", "#badges");
 }
 
 // --- a person's badge in the people tables ----------------------------------------------------------------
@@ -608,7 +704,7 @@ function personBadgeCell(p, onChange) {
   const held = p.heldBadges || [];
   const stop = (e) => e.stopPropagation();
   return h("div", { class: "nowrap" }, held.map((b) => h("div", {},
-      h("a", { href: `#badge/${b.id}`, class: "mono", text: b.label, onclick: stop }),
+      h("a", { href: `#badge/${b.id}`, class: "badge-link", onclick: stop }, badgeTag(b)),
       b.temporary ? h("span", { class: "muted small-text", text: " lent today" }) : null)),
     canEditBadges() && p.active && !held.some((b) => !b.temporary)
       ? h("button", { type: "button", class: "link-btn small-text", text: "Assign badge", onclick: async (e) => {
@@ -828,6 +924,7 @@ function showBadges(scope) {
     badgesView.offset = 0;
   }
   state.badgesScope = scope || "all";
+  $("badges-title").textContent = { tenants: "Tenant badges", visitors: "Visitor badges" }[scope] || "All badges";
   renderSubnav();
   loadBadges();
 }
@@ -856,10 +953,10 @@ async function loadTemporaryOut() {
     return;
   }
   const list = data.badges.filter((b) => b.holder).sort((a, b) => Number(b.holder.overdue) - Number(a.holder.overdue) || (a.holder.dueAt ?? Infinity) - (b.holder.dueAt ?? Infinity));
-  $("temporary-out-title").textContent = list.length ? `Out now (${list.length})` : "Out now";
+  setTitleNote("temporary-note", list.length ? `${list.length} out now` : "None out now");
   const rows = list.map((b) => {
     const row = h("tr", { class: "clickable" },
-      h("td", {}, h("span", { class: "with-thumb" }, templateImg(b.template), h("strong", { class: "mono", text: b.label }))),
+      h("td", {}, h("a", { class: "badge-link", href: `#badge/${b.id}`, onclick: (e) => e.stopPropagation() }, badgeTag(b))),
       h("td", {}, temporaryHolder(b.holder.name, b.holder.company, b.holder.kind === "person" ? b.holder.id : null)),
       h("td", { class: "mono", text: b.holder.replacesNumber || "" }),
       h("td", { class: "small-text" }, h("span", { class: "nowrap", text: fmtDateTime(b.holder.assignedAt) }), b.holder.assignedBy ? h("div", { class: "muted", text: `by ${b.holder.assignedBy}` }) : null),
@@ -898,7 +995,7 @@ async function loadTemporaryLog() {
   const by = (who) => (who ? h("div", { class: "muted", text: `by ${who}` }) : null);
   const rows = data.entries.map((e) => {
     const row = h("tr", { class: "clickable" },
-      h("td", {}, h("strong", { class: "mono", text: e.badgeLabel })),
+      h("td", {}, rowLink(`#badge/${e.badgeId}`, e.badgeLabel)),
       h("td", {}, temporaryHolder(e.holderName, e.holderCompany, e.kind === "person" ? e.holderId : null)),
       e.eventTitle ? h("td", { class: "small-text", text: `For ${e.eventTitle}` }) : h("td", { class: "mono", text: e.replacesNumber || "" }),
       h("td", { class: "small-text" }, h("span", { class: "nowrap", text: fmtDateTime(e.assignedAt) }), by(e.assignedBy)),

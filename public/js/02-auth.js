@@ -80,6 +80,7 @@ function showAuth(message = "", step = "login") {
   $("header-actions").hidden = true;
   $("footer").hidden = true;
   $("auth").hidden = false;
+  showPageTitle();
   applySeason();
   authMessage(message);
   authStep(step);
@@ -154,6 +155,8 @@ $("recovery-form").addEventListener("submit", async (e) => {
 $("use-recovery").addEventListener("click", () => authStep("recovery"));
 $("use-code").addEventListener("click", () => authStep("mfa"));
 
+// On a phone, Your account has it (08-account.js).
+$("account-signout").addEventListener("click", () => $("logout-btn").click());
 $("logout-btn").addEventListener("click", async () => {
   try {
     await api("/api/auth/logout", { method: "POST", body: {} });
@@ -238,7 +241,7 @@ $("passkey-btn").addEventListener("click", async () => {
 async function checkSession() {
   const params = new URLSearchParams(location.search);
   const entraError = params.get("signin_error");
-  if (entraError) history.replaceState(null, "", location.pathname + location.hash);
+  if (entraError) history.replaceState(history.state, "", location.pathname + location.hash);
   let me;
   try {
     me = await api("/api/auth/me");

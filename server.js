@@ -386,10 +386,17 @@ function peopleOut(ctx, records) {
   return records.map((r) => access.project(ctx, "person", r, list));
 }
 
+/** Held badges (heldByPeople) with each one's template image, as the caller may see it: never the level it stands for. */
+function heldWithImages(held) {
+  const kinds = badges.kindsOf([...new Set([...held.values()].flat().map((b) => b.id))]);
+  const image = (id) => { const k = kinds.get(id); return k ? templates.refFor(k.type, k.levelId) : null; };
+  return new Map([...held].map(([holder, list]) => [holder, list.map((b) => ({ ...b, template: image(b.id) }))]));
+}
+
 /** People with the badges each holds now (heldBadges), for those who may see badges. */
 function withHeldBadges(ctx, people) {
   if (!access.canReadBadges(ctx)) return people;
-  const held = badges.heldByPeople(people.map((p) => p.id));
+  const held = heldWithImages(badges.heldByPeople(people.map((p) => p.id)));
   return people.map((p) => ({ ...p, heldBadges: held.get(p.id) || [] }));
 }
 
@@ -1732,7 +1739,7 @@ function kioskAddress(req) {
   return `${proto}://${hostname}:${KIOSK_PORT}/kiosk/`;
 }
 
-app.use(createVisitorRoutes({ access, visitors, directory, kiosks, clock, admin, auditFrom, publicFields, kioskAddress, kioskPort: KIOSK_PORT, badges, events, clearance, duplicates, transaction: (fn) => db.transaction(fn) }));
+app.use(createVisitorRoutes({ access, visitors, directory, kiosks, clock, admin, auditFrom, publicFields, kioskAddress, kioskPort: KIOSK_PORT, badges, heldWithImages, events, clearance, duplicates, transaction: (fn) => db.transaction(fn) }));
 app.use(createDuplicateRoutes({ access, duplicates, directory, visitors, clearance, badges, writePlan, auditFrom, transaction: (fn) => db.transaction(fn) }));
 // The clearance routes first: they mark everything under /api/clearance no-store, the
 // level list the badge routes answer included.

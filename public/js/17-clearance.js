@@ -320,6 +320,7 @@ async function showClearance() {
     return;
   }
   clearanceView.loaded = data.requests;
+  setTitleNote("clearance-note", data.requests.length ? `${data.requests.length} waiting` : "Nothing waiting");
   const digitsText = (q) => (q.digitsHeld ? "Held" : q.hadDigits ? "Wiped" : "Not given");
   // The SSN column (which only ever says whether digits were given) and the buttons stay off
   // the printed list; it prints the names as they are filtered here.
@@ -328,17 +329,17 @@ async function showClearance() {
     return queueRows(requests);
   };
   const queueRows = (requests) => (requests.length
-    ? h("div", { class: "table-wrap" }, h("table", { class: "table compact" },
-      h("thead", {}, h("tr", {}, [["Name"], ["Clearance on record"], ["Requested"], ["Note"], ["SSN last four", "no-print"], ["", "no-print"]].map(([t, cls]) => h("th", { text: t, class: cls || null })))),
+    ? h("div", { class: "table-wrap" }, h("table", { class: "table compact phone-cards" },
+      h("thead", {}, h("tr", {}, [["Name"], ["On record"], ["Requested"], ["Note"], ["SSN last four", "no-print"], ["", "no-print"]].map(([t, cls]) => h("th", { text: t, class: cls || null })))),
       h("tbody", {}, requests.map((q) => h("tr", {},
-        h("td", {}, h("a", { href: q.kind === "visitor" ? `#visitor/${q.holderId}` : `#person/${q.holderId}`, text: q.name }),
-          h("div", { class: "muted small-text", text: [q.kind === "visitor" ? "Visitor" : "Person", q.organization].filter(Boolean).join(" · ") })),
+        h("td", {}, rowLink(q.kind === "visitor" ? `#visitor/${q.holderId}` : `#person/${q.holderId}`, q.name),
+          h("div", { class: "muted small-text", text: [holderKind(q), q.organization].filter(Boolean).join(", ") })),
         h("td", { class: "small-text" }, q.currentLevel || "None", q.lastValidatedAt ? h("div", { class: "muted", text: `last validated ${fmtDate(q.lastValidatedAt)}` }) : null),
         h("td", { class: "small-text nowrap" }, fmtDateTime(q.requestedAt), q.requestedBy ? h("div", { class: "muted", text: `by ${q.requestedBy}` }) : null),
         h("td", { class: "small-text", text: q.note || "" }),
         h("td", { class: `small-text no-print${q.hadDigits && !q.digitsHeld ? " muted" : ""}`, text: digitsText(q) }),
         h("td", { class: "no-print" }, h("div", { class: "btn-row" },
-          h("button", { type: "button", class: "primary small", text: "Validate", onclick: () => validateFromQueue(q) }),
+          h("button", { type: "button", class: "do small", text: "Validate", onclick: () => validateFromQueue(q) }),
           h("button", { type: "button", class: "link-btn danger-text", text: "Cancel", onclick: async () => {
             if (!(await confirmDialog(`Cancel the request for ${q.name}?${q.digitsHeld ? " The SSN digits given with it are wiped." : ""}`, { confirmLabel: "Cancel request", danger: true }))) return;
             try {
@@ -422,12 +423,12 @@ async function validateHolder(x, done) {
 
 function clearanceTable(list, columns, empty) {
   if (!list.length) return h("p", { class: "muted", text: empty });
-  return h("div", { class: "table-wrap" }, h("table", { class: "table compact" },
+  return h("div", { class: "table-wrap" }, h("table", { class: "table compact phone-cards" },
     h("thead", {}, h("tr", {}, ["Name", ...columns.map((c) => c.label), ""].map((t) => h("th", { text: t })))),
     h("tbody", {}, list.map((x) => h("tr", {},
-      h("td", {}, h("a", { href: holderHref(x), text: x.name }), h("div", { class: "muted small-text", text: [x.kind === "visitor" ? "Visitor" : "Person", x.organization].filter(Boolean).join(" · ") })),
+      h("td", {}, rowLink(holderHref(x), x.name), h("div", { class: "muted small-text", text: [holderKind(x), x.organization].filter(Boolean).join(", ") })),
       columns.map((c) => h("td", { class: "small-text" }, c.cell(x))),
-      h("td", {}, isSecurity() ? h("button", { type: "button", class: "secondary small", text: "Validate", onclick: () => validateHolder(x, () => showClearances()) }) : null))))));
+      h("td", {}, isSecurity() ? h("button", { type: "button", class: "do small", text: "Validate", onclick: () => validateHolder(x, () => showClearances()) }) : null))))));
 }
 
 async function showClearances() {
@@ -447,8 +448,8 @@ async function showClearances() {
   }
   const level = { label: "Clearance", cell: (x) => x.levelName || "None" };
   const LEVEL_FILTER = { key: "level", label: "Every clearance", value: (x) => x.levelName || "None" };
-  // A panel of people and visitors, with its search and dropdowns.
-  const holderPanel = (key, title, intro, list, columns, empty, { words, filters }) => {
+  // A panel of people and visitors, with its search and dropdowns beside the heading. pressing: how many of them want doing something about.
+  const holderPanel = (key, title, intro, list, columns, empty, { words, filters, pressing = 0 }) => {
     const found = rowFilter({
       list,
       memory: filterMemory(key),
@@ -457,18 +458,20 @@ async function showClearances() {
       filters,
       render: (rows) => clearanceTable(rows, columns, empty)
     });
-    return h("div", { class: "panel" }, h("div", { class: "panel-head" }, h("h3", { text: title })), intro ? h("p", { class: "muted", text: intro }) : null, found.tools, found.body);
+    return h("div", { class: "panel" }, h("div", { class: "panel-head has-tools" }, h("h3", {}, title, pressing ? h("span", { class: "pill attention", text: String(pressing) }) : null), found.tools), intro && list.length ? h("p", { class: "muted", text: intro }) : null, found.body);
   };
-  // Badges first (expired, then expiring); a panel only for roles that read badges.
+  const overdue = o.rechecks.filter((x) => x.overdue).length;
+  setTitleNote("clearances-note", [overdue ? `${countText(overdue, "visitor")} overdue` : null, expired?.total ? `${countText(expired.total, "badge")} expired` : null].filter(Boolean).join(", ") || "Nothing overdue");
+  // The visitors overdue first; the badge panels only for roles that read badges.
   body.replaceChildren(...[
-    expired ? badgeExpiryPanel("Expired badges", "Past their expiry date: they can't be given out, and one still out is with the person or visitor named. Take it back, give a new date, or retire it.", expired, "No badge has expired.", "expired") : null,
-    expiring ? badgeExpiryPanel("Badges expiring in the next 30 days", "Badges whose expiry date is within 30 days. Each is good through its date; after it, it can't be given out. Change the date on the badge to renew it.", expiring, "No badge expires in the next 30 days.", "expiring") : null,
-    holderPanel("rechecks", "Visitor re-checks", `A visitor's validation lasts ${o.recheckDays} days (Settings > Badges and clearances). These run out within ${o.withinDays} days, or already have: until Security validates them again, their clearance counts as none.`,
+    holderPanel("rechecks", "Visitor re-checks", "Until Security validates them again, an overdue visitor's clearance counts as none.",
       o.rechecks, [level, { label: "Re-check due", cell: (x) => [fmtDate(x.dueAt), x.overdue ? h("span", { class: "badge bad", text: "Overdue" }) : null] },
-        { label: "Last validated", cell: (x) => `${fmtDate(x.validatedAt)}${x.validatedBy ? ` by ${x.validatedBy}` : ""}` }], "No visitor re-checks coming up.",
-      { words: (x) => [fmtDate(x.dueAt), x.overdue ? "Overdue" : null, fmtDate(x.validatedAt), x.validatedBy],
+        { label: "Last validated", cell: (x) => `${fmtDate(x.validatedAt)}${x.validatedBy ? ` by ${x.validatedBy}` : ""}` }], `No visitor re-checks due in the next ${o.withinDays} days.`,
+      { pressing: overdue, words: (x) => [fmtDate(x.dueAt), x.overdue ? "Overdue" : null, fmtDate(x.validatedAt), x.validatedBy],
         filters: [LEVEL_FILTER, { key: "due", label: "Overdue and coming up", value: (x) => (x.overdue ? "Overdue" : "Coming up") }] }),
-    holderPanel("debriefed", "Recently debriefed", `Debriefs of the last ${o.recentDays} days, with the clearance each was left with. Check that any badge needing more has come back.`,
+    expired ? badgeExpiryPanel("Expired badges", "They can't be given out. Take back any still held, give a new date, or retire them.", expired, "No badge has expired.", "expired") : null,
+    expiring ? badgeExpiryPanel("Expiring in the next 30 days", null, expiring, "No badge expires in the next 30 days.", "expiring") : null,
+    holderPanel("debriefed", "Recently debriefed", "Check that any badge needing a higher clearance has come back.",
       o.debriefed, [{ label: "Clearance now", cell: (x) => x.levelName || "Uncleared" }, { label: "Debriefed", cell: (x) => `${dateText(x.debriefed)}${x.debriefedBy ? ` by ${x.debriefedBy}` : ""}` }], `Nobody debriefed in the last ${o.recentDays} days.`,
       { words: (x) => [dateText(x.debriefed), x.debriefedBy, x.levelName ? null : "Uncleared"],
         filters: [KIND_FILTER, LEVEL_FILTER, { key: "by", label: "Debriefed by anyone", value: (x) => x.debriefedBy }] }),
@@ -488,21 +491,21 @@ function badgeExpiryPanel(title, intro, data, empty, state) {
     placeholder: "Search badge, holder, company or level",
     words: (b) => [b.label, b.temporary ? "Temporary" : null, BADGE_TYPE_LABELS[b.type], badgeLevelText(b), b.holder?.name, b.holder?.company, heldText(b), dateText(b.expiresOn)],
     filters: [{ key: "type", label: "Every type", value: (b) => BADGE_TYPE_LABELS[b.type] }, { key: "level", label: "Every clearance level", value: badgeLevelText }, { key: "held", label: "Out and in stock", value: heldText }],
-    render: (rows) => (rows.length ? h("div", { class: "table-wrap" }, h("table", { class: "table compact" },
+    render: (rows) => (rows.length ? h("div", { class: "table-wrap" }, h("table", { class: "table compact phone-cards" },
       h("thead", {}, h("tr", {}, ["Badge", "Type", "Clearance level", "Held by", "Expires"].map((t) => h("th", { text: t })))),
       h("tbody", {}, rows.map((b) => h("tr", { class: "clickable", onclick: () => { location.hash = `#badge/${b.id}`; } },
-        h("td", {}, h("strong", { class: "mono", text: b.label }), b.temporary ? h("span", { class: "badge muted", text: "Temporary" }) : null),
+        h("td", {}, h("a", { class: "badge-link", href: `#badge/${b.id}`, onclick: (e) => e.stopPropagation() }, badgeTag(b)), b.temporary ? h("span", { class: "badge muted", text: "Temporary" }) : null),
         h("td", { text: BADGE_TYPE_LABELS[b.type] }),
         h("td", { class: "small-text", text: badgeLevelText(b) }),
         h("td", {}, b.holder ? [h("span", { text: b.holder.name }), b.holder.company ? h("div", { class: "muted small-text", text: b.holder.company }) : null] : h("span", { class: "muted", text: b.status === "active" ? "In stock" : BADGE_STATUS_LABELS[b.status] })),
         h("td", { class: "small-text" }, badgeExpiryCell(b))))))) : h("p", { class: "muted small-text", text: empty }))
   });
   return h("div", { class: "panel" },
-    h("div", { class: "panel-head" }, h("h3", { text: `${title}${list.length ? ` (${data.total})` : ""}` }),
+    h("div", { class: "panel-head has-tools" }, h("h3", {}, title, list.length ? h("span", { class: `pill${state === "expired" ? " attention" : ""}`, text: String(data.total) }) : null),
+      found.tools,
       list.length ? h("a", { class: "small-text", href: "#badges", onclick: () => { $("badges-state").value = state; $("badges-type").value = ""; }, text: "Open in All badges" }) : null),
-    h("p", { class: "muted", text: intro }),
+    intro && list.length ? h("p", { class: "muted", text: intro }) : null,
     data.total > list.length ? h("p", { class: "message warn small-text", text: `Searching the ${list.length} loaded here of ${data.total}. Open in All badges to search them all.` }) : null,
-    found.tools,
     found.body);
 }
 

@@ -206,6 +206,19 @@ async function main() {
   check("records: nor a visitor's", r.data.visitor.clearanceLevel === undefined && !NAMES.test(r.text));
   check("records: a manager sees it", (await manager.get(`/api/people/${tsPerson.id}`)).data.person.clearanceLevelName === "TS");
 
+  // --- the lists: each badge held, by its image --------------------------------------------------------
+  r = await desk.get("/api/people");
+  const tina = r.data.people.find((p) => p.id === tsPerson.id);
+  check("lists: a person's badge comes with its image, and front desk isn't told the level", tina.heldBadges.length === 1 && tina.heldBadges[0].label === "T-1" && tina.heldBadges[0].template === ref.tsTenant
+    && Object.keys(tina.heldBadges[0]).sort().join() === "id,label,template,temporary" && !NAMES.test(r.text), JSON.stringify(tina.heldBadges));
+  check("lists: the uncleared image for a badge with no level", r.data.people.find((p) => p.id === nobody.id).heldBadges[0].template === ref.noneTenant);
+  await admin.put(`/api/visitors/${visitor.id}`, { organization: "Guest Co", citizenship: "US" });
+  const visit = (await desk.post("/api/checkins", { visitorId: visitor.id, siteId: site.id, hostId: tsPerson.id, purpose: "Meeting", idType: "Passport" })).data.visit;
+  const given = await desk.post(`/api/visits/${visit?.id}/badge`, { number: "V-1" });
+  r = await desk.get("/api/visits?status=open");
+  const vera = r.data.visits.find((v) => v.id === visit?.id);
+  check("lists: a visitor in the building too", given.status === 200 && vera.heldBadges[0].label === "V-1" && vera.heldBadges[0].template === ref.tsVisitor && !NAMES.test(r.text), `${given.text} ${JSON.stringify(vera)}`.slice(0, 400));
+
   // --- the role switch ----------------------------------------------------------------------------------
   check("role: Security can't be switched off", (await admin.put("/api/roles/security", { clearances: false })).status === 400);
   r = await admin.put("/api/roles/frontdesk", { clearances: true });

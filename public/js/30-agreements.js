@@ -70,14 +70,14 @@ $("agreements-add").addEventListener("click", async () => {
 });
 
 function showAgreements() {
-  $("agreements-add").hidden = !canEditAgreements();
   loadAgreements();
 }
 
 async function loadAgreements() {
   const table = $("agreements-table");
   const head = ["Company", "Agreement", "For", "Amount", "Documents", "Status"];
-  table.tHead.replaceChildren(h("tr", {}, head.map((t) => h("th", { text: t }))));
+  table.tHead.replaceChildren(h("tr", {}, headCells(head, ["Amount"])));
+  showFilterCounts();
   let agreements;
   try {
     ({ agreements } = await api(`/api/agreements?${new URLSearchParams({ kind: $("agreements-kind").value, status: $("agreements-status").value, q: $("agreements-search").value.trim() })}`));
@@ -87,16 +87,18 @@ async function loadAgreements() {
   }
   // A rental is at its room's site; any other agreement is with the company, wherever it is.
   if (state.site) agreements = agreements.filter((a) => !a.room?.siteId || String(a.room.siteId) === String(state.site));
+  if (leasesPane() !== "agreements") return;
+  setTitleNote("leases-note", agreements.length ? countText(agreements.length, "agreement") : "");
   if (!agreements.length) {
     clear(table.tBodies[0]).append(emptyRow(head.length, canEditAgreements() ? "No agreements here. New agreement adds a room rental, or any other agreement with a company." : "No agreements here."));
     return;
   }
   clear(table.tBodies[0]).append(...agreements.map((a) => {
     const row = h("tr", { class: `clickable${a.status === "ended" && (a.kind !== "rental" || a.charge || !a.amount) ? " inactive" : ""}` },
-      h("td", {}, h("strong", { text: a.companyName })),
+      h("td", {}, rowLink(`#agreement/${a.id}`, a.companyName)),
       h("td", {}, a.title, a.reference ? h("div", { class: "muted small-text", text: a.reference }) : null),
       h("td", { class: "small-text", text: agreementForText(a) }),
-      h("td", { class: "nowrap small-text", text: agreementAmountText(a) }),
+      h("td", { class: "num", text: agreementAmountText(a) }),
       h("td", { class: "small-text", text: a.documents.length ? `${a.documents.length} ${a.documents.length === 1 ? "document" : "documents"}` : "None" }),
       h("td", {}, agreementStatusBadge(a), " ", agreementBillingBadge(a)));
     row.addEventListener("click", () => { location.hash = `#agreement/${a.id}`; });
@@ -113,7 +115,7 @@ async function openAgreement(id, onChange = () => {}) {
     ({ agreement } = await api(`/api/agreements/${id}`));
   } catch (error) {
     toast(error.message, "error");
-    if (location.hash.startsWith("#agreement/")) history.back();
+    leaveRecord("agreement", "#leases/agreements");
     return null;
   }
   const a = agreement;
@@ -209,7 +211,7 @@ async function openAgreement(id, onChange = () => {}) {
     toast(error.message, "error");
     return openAgreement(id, onChange);
   }
-  if (location.hash.startsWith("#agreement/")) history.back();
+  leaveRecord("agreement", "#leases/agreements");
   return null;
 }
 
@@ -421,7 +423,7 @@ function companyAgreementsPanel(company) {
   const refresh = () => api(`/api/agreements?companyId=${company.id}`).then(({ agreements }) => {
     const editor = canEditAgreements();
     const rows = agreements.map((a) => h("tr", { class: `clickable${a.status === "ended" ? " inactive" : ""}`, onclick: () => openAgreement(a.id, refresh) },
-      h("td", {}, h("strong", { text: a.title }), a.reference ? h("div", { class: "muted small-text", text: a.reference }) : null),
+      h("td", {}, rowLink(() => openAgreement(a.id, refresh), a.title), a.reference ? h("div", { class: "muted small-text", text: a.reference }) : null),
       h("td", { class: "small-text", text: agreementForText(a) }),
       h("td", { class: "nowrap small-text", text: agreementAmountText(a) }),
       h("td", { class: "small-text", text: a.documents.length ? `${a.documents.length} ${a.documents.length === 1 ? "document" : "documents"}` : "None" }),

@@ -37,7 +37,7 @@ function parseTime(value, name) {
   throw fail(400, `"${name}" must be a date (YYYY-MM-DD).`);
 }
 
-function createVisitorRoutes({ access, visitors, directory, kiosks, clock, admin, auditFrom, publicFields, kioskAddress = () => null, kioskPort = null, badges = null, events = null, clearance = null, duplicates = null, transaction = (fn) => fn() }) {
+function createVisitorRoutes({ access, visitors, directory, kiosks, clock, admin, auditFrom, publicFields, kioskAddress = () => null, kioskPort = null, badges = null, heldWithImages = (held) => held, events = null, clearance = null, duplicates = null, transaction = (fn) => fn() }) {
   const router = express.Router();
 
   const readVisitors = (req, res, next) => (access.canReadVisitors(req.ctx) ? next() : res.status(403).json({ error: "This account can't see visitors." }));
@@ -56,7 +56,12 @@ function createVisitorRoutes({ access, visitors, directory, kiosks, clock, admin
   function visitsOut(ctx, list) {
     const visible = new Set(access.fieldsFor(ctx, "visitor").map((f) => f.key));
     const seesBadges = access.canReadBadges(ctx);
-    return list.map((v) => ({ ...v, badges: seesBadges ? v.badges : undefined, badgeRecordedLater: seesBadges ? v.badgeRecordedLater : undefined,
+    // Those in the building: the badge each has, with its picture.
+    const open = seesBadges && badges ? list.filter((v) => !v.checkedOutAt) : [];
+    const held = open.length ? heldWithImages(badges.heldByPeople([...new Set(open.map((v) => v.visitorId))], "visitor")) : new Map();
+    return list.map((v) => ({ ...v, badges: seesBadges ? v.badges : undefined,
+      heldBadges: seesBadges && !v.checkedOutAt ? (held.get(v.visitorId) || []).filter((b) => v.badges.includes(b.label)) : undefined,
+       badgeRecordedLater: seesBadges ? v.badgeRecordedLater : undefined,
       visitor: { ...v.visitor, organization: visible.has("organization") ? v.visitor.organization : undefined, citizenship: visible.has("citizenship") ? v.visitor.citizenship : undefined } }));
   }
 

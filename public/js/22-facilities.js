@@ -243,19 +243,24 @@ async function loadFloors() {
     type: "button", class: id === colorBy ? "is-current" : null, "aria-pressed": String(id === colorBy), text: label,
     onclick: () => { try { localStorage.setItem(COLOR_BY_KEY, id); } catch { /* storage blocked */ } loadFloors(); }
   })));
+  const download = (look) => h("button", { type: "button", class: look, text: "Download", disabled: !floor.planRef,
+    title: floor.planRef ? "The plan with each room's name and its tenants, as a PDF or a PNG, to print or send" : "Upload a floor plan first", onclick: () => downloadLayout(floor) });
   const toolbar = h("div", { class: "toolbar" },
     h("label", { class: "inline-label" }, h("span", { text: "Floor" }), picker),
     h("div", { class: "inline-label" }, h("span", { class: "muted small-text", text: "Color by" }), colorSwitch),
     h("span", { class: "spacer" }),
-    h("button", { type: "button", class: "secondary", text: "Download", disabled: !floor.planRef,
-      title: floor.planRef ? "The plan with each room's name and its tenants, as a PDF or a PNG, to print or send" : "Upload a floor plan first", onclick: () => downloadLayout(floor) }),
+    editor ? null : download("secondary"),
     editor ? [
       h("button", { type: "button", class: facilitiesView.choosing ? "primary" : "secondary", text: facilitiesView.choosing ? "Done selecting" : "Select rooms",
         title: "Choose several rooms to change them together", onclick: () => setChoosing(!facilitiesView.choosing) }),
       draw,
-      h("button", { type: "button", class: "secondary", text: floor.planRef ? "Replace plan" : "Upload plan", onclick: () => uploadPlan(floor) }),
-      h("button", { type: "button", class: "secondary", text: "Edit floor", onclick: () => editFloor(floor) }),
-      h("button", { type: "button", class: "secondary", text: "Add floor", onclick: () => addFloor(floor.siteId) })
+      h("div", { class: "page-more" },
+        h("button", { type: "button", class: "secondary", "aria-haspopup": "true", "aria-expanded": "false", text: "More" }),
+        h("div", { class: "action-menu", hidden: true },
+          download("site-option"),
+          h("button", { type: "button", class: "site-option", text: floor.planRef ? "Replace plan" : "Upload plan", onclick: () => uploadPlan(floor) }),
+          h("button", { type: "button", class: "site-option", text: "Edit floor", onclick: () => editFloor(floor) }),
+          h("button", { type: "button", class: "site-option", text: "Add floor", onclick: () => addFloor(floor.siteId) })))
     ] : null);
   const bar = h("div", { id: "floor-actions", class: "bulk-bar", hidden: true });
   body.replaceChildren(toolbar, facilitiesView.drawing ? planTools() : "", bar, h("div", { class: "floor-layout" }, planPane(floor, data.offices), floorSide(floor, data.offices)));
@@ -1545,18 +1550,20 @@ async function loadOffices() {
   const q = $("offices-search").value.trim().toLowerCase();
   if (q) offices = offices.filter((o) => [o.name, o.floorName, o.siteName, o.roomType?.name, o.classification?.name, ...o.holders.map((a) => a.companyName), o.next?.companyName].some((s) => String(s || "").toLowerCase().includes(q)));
   $("offices-add").hidden = !canEditFacilities();
+  showFilterCounts();
+  setTitleNote("offices-note", offices.length ? `${countText(offices.length, "room")}, ${offices.filter((o) => o.status === "occupied").length} occupied` : "");
   const table = $("offices-table");
   const picking = canEditFacilities();
   const all = h("input", { type: "checkbox", "aria-label": "Choose every room listed" });
   const boxes = [];
-  table.tHead.replaceChildren(h("tr", {}, picking ? h("th", { class: "pick-cell" }, all) : null, ["Room", "Floor", "Type", "Classification", "Size", "Status", "Company", "Available", "Rate", "Monthly"].map((t) => h("th", { text: t }))));
+  table.tHead.replaceChildren(h("tr", {}, picking ? h("th", { class: "pick-cell" }, all) : null, headCells(["Room", "Floor", "Type", "Classification", "Size", "Status", "Company", "Available", "Rate", "Monthly"], ["Size", "Rate", "Monthly"])));
   const bar = $("offices-actions");
   const showBar = () => roomActions(bar, loadOffices);
   table.tBodies[0].replaceChildren(...(offices.length ? offices.map((o) => {
     const box = picking ? h("input", { type: "checkbox", checked: facilitiesView.picked.has(o.id), "aria-label": `Choose room ${o.name}` }) : null;
     const row = h("tr", { class: `clickable${facilitiesView.picked.has(o.id) ? " is-picked" : ""}` },
       picking ? h("td", { class: "pick-cell", onclick: (e) => e.stopPropagation() }, box) : null,
-      h("td", {}, h("strong", { text: o.name })),
+      h("td", {}, rowLink(() => openOffice(o.id, loadOffices), o.name)),
       h("td", { text: officeWhere(o) }),
       h("td", {}, o.roomType ? colorTag(o.roomType.name, o.roomType.color) : h("span", { class: "muted", text: "—" })),
       h("td", {}, colorTag(o.classification ? o.classification.name : "Unclassified", o.classification?.color || kinds.unclassified.color)),
