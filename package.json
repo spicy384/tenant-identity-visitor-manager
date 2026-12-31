@@ -18,7 +18,7 @@
     "@simplewebauthn/server": "^14.2.0",
     "better-sqlite3-multiple-ciphers": "^13.2.0",
     "express": "^5.3.0",
-    "mdb-reader": "^3.2.2",
+    "mdb-reader": "^4.0.0",
     "qrcode": "^1.5.4"
   }
 }
