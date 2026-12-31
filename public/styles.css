@@ -1162,6 +1162,18 @@ dialog.dialog.is-closing::backdrop { opacity: 0; }
 .table td.small-text { font-size: inherit; }
 .table td.num, .table th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 
+/* The rooms list has the most columns: closer together, with long names on a second line, so the rent at the end stays in view. */
+@media (min-width: 641px) {
+  #offices-table :is(th, td) { padding-inline: 8px; }
+  #offices-table :is(.color-tag, .row-link) { white-space: normal; }
+}
+/* Too narrow for them all, on a tablet: the rest scrolls sideways under the rent. */
+@media (min-width: 641px) and (max-width: 1000px) {
+  #offices-table :is(th, td.num):last-child { position: sticky; right: 0; box-shadow: inset 1px 0 0 var(--border); }
+  #offices-table td.num:last-child { background: var(--surface); }
+  #offices-table tr:is(.clickable:hover, .is-picked) td.num:last-child { background: var(--surface-2); }
+}
+
 /* The buttons used less often wait in a More menu, opening down from its button. */
 .page-more { position: relative; }
 .page-more:not(:has(> .action-menu > :not([hidden]))) { display: none; }

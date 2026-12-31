@@ -1570,7 +1570,7 @@ async function loadOffices() {
       h("td", { class: "num", text: o.sqft === null ? "—" : Number(o.sqft).toLocaleString("en-US") }),
       h("td", {}, statusBadge(o.status)),
       h("td", { text: officeHolder(o) || "" }),
-      h("td", { class: "nowrap small-text", title: availableWhy(o), text: availableText(o) }),
+      h("td", { class: "small-text", title: availableWhy(o) }, availableCell(o)),
       h("td", { class: "num", title: o.rateSource ? `From ${RATE_SOURCES[o.rateSource]}${o.baseRate !== null && o.baseRate !== o.effectiveRate ? `: ${fmtRate(o.baseRate)} with its lease's yearly increases` : ""}` : null, text: o.rateSource === "monthly" || o.rateSource === "fixedLease" ? "Fixed" : o.effectiveRate === null ? "—" : fmtRate(o.effectiveRate) }),
       h("td", { class: `num${o.status === "occupied" ? "" : " muted"}`, title: o.status === "occupied" ? null : "Asking", text: fmtMoney(o.monthly) }));
     row.addEventListener("click", () => openOffice(o.id, loadOffices));
@@ -1611,6 +1611,11 @@ function availableText(o) {
   if (o.availableFrom) return `${fmtDay(o.availableFrom)}${o.availableUntil ? ` until ${fmtDay(o.availableUntil)}` : ""}`;
   if (o.openEnded) return "No end date";
   return o.status === "available" ? "Now" : "";
+}
+
+/** The same for a table: "until" and its date go to a second line when the column is narrow, each date staying whole. */
+function availableCell(o) {
+  return availableText(o).split(/ (?=until )/).flatMap((text, i) => (text ? [i ? " " : null, h("span", { class: "nowrap", text })] : []));
 }
 
 function availableWhy(o) {
