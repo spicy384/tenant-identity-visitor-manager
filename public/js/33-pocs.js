@@ -1,7 +1,7 @@
 // 33-pocs.js: Tenants > PoCs, every tenant's points of contact in one list, by company, for
-// those who change the directory (Managers): copy an address, or write to who gets the invoices.
+// those who change the directory (Managers): copy an address, write to a company's invoicing PoCs, or to all of them at once.
 
-const pocsView = { companies: [], without: [] };
+const pocsView = { companies: [], without: [], shown: [] };
 // Longer than this, some mail programs (and Windows) cut a mailto link short.
 const MAX_MAIL_LINK = 1900;
 
@@ -48,17 +48,38 @@ async function loadPocs() {
     pocsView.companies = data.companies.filter((c) => c.contacts.length);
     pocsView.without = data.companies.filter((c) => !c.contacts.length);
   } catch (error) {
-    body.replaceChildren(emptyRow(4, error.message));
+    body.replaceChildren(emptyRow(5, error.message));
     return;
   }
   drawPocs();
+}
+
+/** Whether a PoC is in the email to all of them: kept with the PoC, for everyone. */
+function groupEmailBox(c) {
+  const box = h("input", { type: "checkbox", "aria-label": `Include ${companyContactName(c)} in the email to all PoCs` });
+  box.checked = c.groupEmail;
+  box.addEventListener("change", async () => {
+    box.disabled = true;
+    try {
+      const { contact } = await api(`/api/companies/${c.companyId}/contacts/${c.id}`, { method: "PUT", body: { groupEmail: box.checked } });
+      c.groupEmail = contact.groupEmail;
+      toast(c.groupEmail ? `${companyContactName(c)} is in the email to all PoCs again.` : `${companyContactName(c)} is left out of the email to all PoCs.`);
+    } catch (error) {
+      toast(error.message, "error");
+    }
+    box.checked = c.groupEmail;
+    box.disabled = false;
+    box.focus();
+    drawEmailButton();
+  });
+  return h("label", { title: "Untick to leave them out of Email all PoCs. Email invoicing beside a company isn't affected." }, box);
 }
 
 function pocRow(c) {
   const dial = (text) => (/^[\d\s().+-]{7,}$/.test(text) ? h("a", { href: `tel:${text.replace(/[^\d+]/g, "")}`, text }) : text);
   const address = c.emails.join("; ");
   return h("tr", {},
-    h("td", {}, c.role ? h("span", { class: "poc-role", text: c.role }) : "", c.invoicing ? h("span", { class: "badge", text: "Invoicing", title: "Included in Email invoicing PoCs" }) : null),
+    h("td", {}, c.role ? h("span", { class: "poc-role", text: c.role }) : "", c.invoicing ? h("span", { class: "badge", text: "Invoicing", title: "By their PoC Role" }) : null),
     h("td", {}, c.name ? h("strong", { text: c.name }) : ""),
     h("td", {}, c.email ? h("div", { class: "poc-email" },
       h("span", {}, c.email === address ? h("a", { href: mailLink(c.emails), text: c.email }) : c.email),
@@ -66,7 +87,8 @@ function pocRow(c) {
         if (await copyText(address)) toast(`Copied ${address}.`);
         else toast("This browser didn't allow copying. Select the address and copy it.", "error");
       } }) : null) : ""),
-    h("td", {}, c.phone ? dial(c.phone) : ""));
+    h("td", {}, c.phone ? dial(c.phone) : ""),
+    h("td", { class: "poc-group" }, address ? groupEmailBox(c) : ""));
 }
 
 function drawPocs() {
@@ -83,27 +105,35 @@ function drawPocs() {
     const sites = c.sites.filter((s) => !state.site || String(s.siteId) === String(state.site));
     const where = sites.map((s) => [multiSite() && !state.site ? s.siteName : null, s.suite].filter(Boolean).join(", ")).filter(Boolean).join(" · ");
     const invoicing = pocEmails(c.contacts.filter((p) => p.invoicing));
-    return [h("tr", { class: "poc-company" }, h("td", { colspan: 4 }, h("div", { class: "row-between" },
+    return [h("tr", { class: "poc-company" }, h("td", { colspan: 5 }, h("div", { class: "row-between" },
       h("div", {}, h("a", { href: `#company/${c.id}`, text: c.name }), where ? h("span", { class: "muted small-text", text: where }) : null),
       invoicing.length ? h("a", { class: "button-link secondary small", href: mailLink(invoicing), text: "Email invoicing", "aria-label": `Email the invoicing PoCs at ${c.name}`, title: invoicing.join("; ") }) : null))),
     ...c.contacts.map(pocRow)];
-  }) : [emptyRow(4, q ? "No PoCs match." : "No PoCs yet. Open a company and choose Add PoC.")]));
+  }) : [emptyRow(5, q ? "No PoCs match." : "No PoCs yet. Open a company and choose Add PoC.")]));
 
-  // Everyone listed who gets invoices, in Bcc: tenants don't see each other's addresses.
-  const payers = people.filter((p) => p.invoicing && p.emails.length);
-  const all = pocEmails(payers);
-  const button = $("pocs-email");
-  button.disabled = !all.length;
-  button.textContent = all.length ? `Email invoicing PoCs (${payers.length})` : "Email invoicing PoCs";
-  button.title = all.length ? "Starts one message, with their addresses in Bcc" : "None listed has an email and a PoC Role of Invoicing, Billing or Accounts payable";
-  button.onclick = () => emailInvoicing(all);
+  pocsView.shown = people;
+  drawEmailButton();
 
   const without = q ? [] : pocsView.without;
   $("pocs-without").hidden = !without.length;
   $("pocs-without").replaceChildren("No PoC yet: ", ...without.flatMap((c, i) => [i ? ", " : "", h("a", { href: `#company/${c.id}`, text: c.name })]));
 }
 
-async function emailInvoicing(emails) {
+/** The button that writes to everyone listed, but those left out. In Bcc: tenants don't see each other's addresses. */
+function drawEmailButton() {
+  const reachable = pocsView.shown.filter((p) => p.emails.length);
+  const included = reachable.filter((p) => p.groupEmail);
+  const all = pocEmails(included);
+  const out = reachable.length - included.length;
+  const button = $("pocs-email");
+  button.disabled = !all.length;
+  button.textContent = all.length ? `Email all PoCs (${included.length})` : "Email all PoCs";
+  button.title = all.length ? "Starts one message, with their addresses in Bcc" : out ? "Everyone listed is left out of this email" : "None listed has an email address";
+  button.onclick = () => emailAll(all);
+  setTitleNote("pocs-left-out", out ? `${out} left out` : "");
+}
+
+async function emailAll(emails) {
   const link = mailLink(emails, "bcc");
   if (link.length <= MAX_MAIL_LINK) {
     location.href = link;
@@ -114,7 +144,7 @@ async function emailInvoicing(emails) {
   box.value = list;
   const copied = await copyText(list);
   await openDialog({
-    title: "Email invoicing PoCs",
+    title: "Email all PoCs",
     body: h("div", { class: "stack" },
       h("p", { text: `${emails.length} addresses are too many to hand to your mail program at once. ${copied ? "They are copied: start" : "Copy them, then start"} a new message and paste them into Bcc, so tenants don't see each other's addresses.` }),
       box)

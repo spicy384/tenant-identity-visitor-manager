@@ -380,9 +380,9 @@ function createDirectory({ db, fields }) {
 
   // --- a company's points of contact (PoCs) ---------------------------------------------
 
-  const contactOut = (r) => ({ id: r.id, companyId: r.company_id, role: r.role, name: r.name, email: r.email, phone: r.phone });
+  const contactOut = (r) => ({ id: r.id, companyId: r.company_id, role: r.role, name: r.name, email: r.email, phone: r.phone, groupEmail: !r.no_group_email });
 
-  /** A company's points of contact, in the order added: [{ id, companyId, role, name, email, phone }]. */
+  /** A company's points of contact, in the order added: [{ id, companyId, role, name, email, phone, groupEmail }]. */
   function listContacts(companyId) {
     return raw.prepare("SELECT * FROM company_contacts WHERE company_id = ? ORDER BY position, id").all(companyId).map(contactOut);
   }
@@ -426,11 +426,12 @@ function createDirectory({ db, fields }) {
     return getContact(companyId, Number(id));
   }
 
-  /** Changes a point of contact. Returns { before, contact }. */
+  /** Changes a point of contact; groupEmail: false leaves it out of the email to all PoCs. Returns { before, contact }. */
   function updateContact(companyId, contactId, input) {
     const before = getContact(companyId, contactId);
     const c = cleanContact(input, before);
-    raw.prepare("UPDATE company_contacts SET role = ?, name = ?, email = ?, phone = ?, updated_at = ? WHERE id = ?").run(c.role, c.name, c.email, c.phone, Date.now(), contactId);
+    const groupEmail = input?.groupEmail === undefined ? before.groupEmail : Boolean(input.groupEmail);
+    raw.prepare("UPDATE company_contacts SET role = ?, name = ?, email = ?, phone = ?, no_group_email = ?, updated_at = ? WHERE id = ?").run(c.role, c.name, c.email, c.phone, groupEmail ? 0 : 1, Date.now(), contactId);
     return { before, contact: getContact(companyId, contactId) };
   }
 

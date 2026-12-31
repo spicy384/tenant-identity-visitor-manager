@@ -128,7 +128,8 @@
         <h2 class="page-title">Points of Contact (PoCs)</h2>
         <span id="pocs-note" class="title-note muted" hidden></span>
         <div class="btn-row">
-          <button type="button" id="pocs-email" class="primary" disabled>Email invoicing PoCs</button>
+          <span id="pocs-left-out" class="muted small-text" hidden></span>
+          <button type="button" id="pocs-email" class="primary" disabled>Email all PoCs</button>
         </div>
       </div>
       <div class="toolbar">
@@ -136,7 +137,7 @@
       </div>
       <div class="table-wrap">
         <table class="table phone-cards" id="pocs-table">
-          <thead><tr><th>PoC Role</th><th>Name</th><th>Email</th><th>Phone</th></tr></thead>
+          <thead><tr><th>PoC Role</th><th>Name</th><th>Email</th><th>Phone</th><th class="poc-group">In email to all</th></tr></thead>
           <tbody></tbody>
         </table>
       </div>

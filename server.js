@@ -580,7 +580,11 @@ app.put("/api/companies/:id/contacts/:contactId", editDir, (req, res) => {
   const company = companyOfContacts(req);
   const { before, contact } = directory.updateContact(company.id, positiveInt(req.params.contactId), req.body || {});
   const changed = ["role", "name", "email", "phone"].filter((k) => before[k] !== contact[k]);
-  if (changed.length) auditFrom(req, "company.poc_update", company.name, `${pocWords(contact)}; ${changed.join(", ")} changed${pocWords(before) !== pocWords(contact) ? ` (was ${pocWords(before)})` : ""}`);
+  const what = [
+    changed.length ? `${changed.join(", ")} changed${pocWords(before) !== pocWords(contact) ? ` (was ${pocWords(before)})` : ""}` : null,
+    before.groupEmail !== contact.groupEmail ? (contact.groupEmail ? "included in the email to all PoCs again" : "left out of the email to all PoCs") : null
+  ].filter(Boolean);
+  if (what.length) auditFrom(req, "company.poc_update", company.name, `${pocWords(contact)}; ${what.join("; ")}`);
   res.json({ ok: true, contact, contacts: directory.listContacts(company.id) });
 });
 

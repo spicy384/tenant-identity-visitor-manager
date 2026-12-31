@@ -151,6 +151,18 @@ async function main() {
   check("pocs list: only the companies a limited manager sees", !inList(harborList, acmeInc) && Boolean(inList(harborList, acme)));
   check("pocs list: narrowed to one site", !inList((await manager.get(`/api/pocs?site=${harbor.id}`)).data.companies, acmeInc) && (await harborManager.get(`/api/pocs?site=${river.id}`)).status === 403);
 
+  const al = inList(list, other).contacts[0];
+  check("pocs group email: everyone is in it to start with", list.flatMap((c) => c.contacts).every((c) => c.groupEmail === true));
+  check("pocs group email: front desk can't leave one out", (await desk.put(`/api/companies/${other.id}/contacts/${al.id}`, { groupEmail: false })).status === 403);
+  pr = await manager.put(`/api/companies/${other.id}/contacts/${al.id}`, { groupEmail: false });
+  check("pocs group email: a manager leaves one out, nothing else changing", pr.status === 200 && pr.data.contact.groupEmail === false && pr.data.contact.email === al.email && pr.data.contact.role === al.role);
+  await manager.put(`/api/companies/${other.id}/contacts/${al.id}`, { phone: "555-0123" });
+  check("pocs group email: and they stay out when the PoC is edited", inList((await admin.get("/api/pocs")).data.companies, other).contacts.map((c) => c.groupEmail).join() === "false,true");
+  await manager.put(`/api/companies/${other.id}/contacts/${al.id}`, { groupEmail: true });
+  const groupAudit = (await admin.get("/api/audit?action=company.poc_update")).data.entries.map((e) => e.detail);
+  check("pocs group email: back in, each in the audit log", inList((await admin.get("/api/pocs")).data.companies, other).contacts[0].groupEmail === true
+    && groupAudit.includes("Accounts Payable: Al; left out of the email to all PoCs") && groupAudit.includes("Accounts Payable: Al; included in the email to all PoCs again"), JSON.stringify(groupAudit));
+
   // --- merging companies ---------------------------------------------------------------------------
   const mergeBody = { intoId: acme.id, fromIds: [acmeInc.id, acmeCorp.id], company: { name: "Acme Corporation", custom: { [field.key]: "Eve" } } };
   check("merge: front desk can't (it only reads the directory)", (await desk.post("/api/companies/merge", mergeBody)).status === 403);

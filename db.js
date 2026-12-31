@@ -129,6 +129,8 @@ CREATE TABLE IF NOT EXISTS company_contacts (
   email TEXT,
   phone TEXT,
   position INTEGER NOT NULL DEFAULT 0,
+  -- Left out of the email to all PoCs (Tenants > PoCs).
+  no_group_email INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
 );
@@ -991,6 +993,7 @@ CREATE TABLE IF NOT EXISTS security_sources (
 // Columns added after a table first shipped: [table, column, definition]. CREATE TABLE IF NOT
 // EXISTS leaves an older table as it was, so these are added when missing.
 const ADDED_COLUMNS = [
+  ["company_contacts", "no_group_email", "INTEGER NOT NULL DEFAULT 0"],
   ["companies", "building_staff", "INTEGER NOT NULL DEFAULT 0"],
   ["people", "clearance_level_id", "INTEGER REFERENCES clearance_levels(id)"],
   ["people", "clearance_granted", "TEXT"],
