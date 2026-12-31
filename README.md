@@ -100,6 +100,15 @@ The design and decisions are in [PLAN.md](PLAN.md).
   from a visit's points of contact: a PoC needn't be in the directory. Whoever reads the
   directory sees them, whoever changes it changes them, and each change is in the audit log.
   Merged companies' PoCs move to the company kept.
+- **Tenants > PoCs** lists every active company's PoCs in one place, each company with its own under
+  it, for roles that change the directory (Manager and Administrator to start with). **Copy
+  email** copies a PoC's address. **Email invoicing** beside a company starts a message to its
+  invoicing PoCs; **Email invoicing PoCs** at the top starts one to all of those listed (the
+  search and the site chosen narrow it), with the addresses in Bcc so tenants don't see each
+  other's. A PoC is an invoicing one, and tagged so, when its PoC Role mentions invoices,
+  billing or accounts payable (or AP). The message opens in the computer's own mail program;
+  with too many addresses for that, they are copied to paste instead. Companies with no PoC yet
+  are named at the foot of the list.
 - **People** in a company: names, job title, email, phones, the site they work at, whether they
   can host visitors.
 - **Inactive** companies and people stay on record but are left out of the lists: Companies,

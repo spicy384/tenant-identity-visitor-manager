@@ -15,6 +15,9 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 // A company's points of contact: how many, and how long each of their four boxes may be.
 const MAX_COMPANY_CONTACTS = 50;
 const MAX_CONTACT_TEXT = 200;
+// The addresses in a PoC's Email box, and the roles that are about invoices.
+const EMAILS_IN_TEXT = /[^\s@<>()[\],;:"]+@[^\s@<>()[\],;:"]+\.[a-z0-9-]*[a-z0-9]/gi;
+const INVOICING_ROLE = /invoic|billing|\baccounts?\s+payable\b|\ba\/?p\b/i;
 
 function fail(status, message) {
   const error = new Error(message);
@@ -384,6 +387,20 @@ function createDirectory({ db, fields }) {
     return raw.prepare("SELECT * FROM company_contacts WHERE company_id = ? ORDER BY position, id").all(companyId).map(contactOut);
   }
 
+  /**
+   * Every active company the caller may reach (sites: their limit; siteId: one site), with its
+   * points of contact. Each PoC also says which addresses its Email box holds (it takes any
+   * text) and whether its role is about invoices.
+   */
+  function companiesWithContacts({ sites = null, siteId = null } = {}) {
+    const byCompany = new Map();
+    for (const r of raw.prepare("SELECT * FROM company_contacts ORDER BY company_id, position, id").all()) {
+      if (!byCompany.has(r.company_id)) byCompany.set(r.company_id, []);
+      byCompany.get(r.company_id).push({ ...contactOut(r), emails: String(r.email || "").match(EMAILS_IN_TEXT) || [], invoicing: INVOICING_ROLE.test(r.role || "") });
+    }
+    return listCompanies({ sites, siteId, limit: 100000 }).records.map((company) => ({ company, contacts: byCompany.get(company.id) || [] }));
+  }
+
   /** Role, name, email and phone as given (any text; what isn't given stays), of which one at least is needed. */
   function cleanContact(input, existing = null) {
     const c = {};
@@ -637,6 +654,7 @@ function createDirectory({ db, fields }) {
     deleteCompany,
     mergeCompanies,
     listContacts,
+    companiesWithContacts,
     addContact,
     updateContact,
     removeContact,

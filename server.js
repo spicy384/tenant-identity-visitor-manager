@@ -560,6 +560,15 @@ app.get("/api/companies/:id/contacts", readDir, (req, res) => {
   res.json({ contacts: directory.listContacts(companyOfContacts(req).id) });
 });
 
+// Every company's PoCs in one list (Tenants > PoCs), for those who change the directory.
+app.get("/api/pocs", editDir, (req, res) => {
+  const list = directory.companiesWithContacts({ sites: req.ctx.sites, siteId: siteFilter(req) })
+    // The building's own staff aren't a tenant missing one.
+    .filter((x) => x.contacts.length || !x.company.buildingStaff);
+  const shown = companiesOut(req.ctx, list.map((x) => x.company));
+  res.json({ companies: shown.map((c, i) => ({ id: c.id, name: c.name, sites: c.sites || [], contacts: list[i].contacts })) });
+});
+
 app.post("/api/companies/:id/contacts", editDir, (req, res) => {
   const company = companyOfContacts(req);
   const contact = directory.addContact(company.id, req.body || {});

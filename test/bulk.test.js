@@ -131,6 +131,26 @@ async function main() {
   await admin.post(`/api/companies/${gone.id}/contacts`, { name: "Nobody Now" });
   check("pocs: deleted with their company", (await admin.del(`/api/companies/${gone.id}`)).status === 200 && (await admin.get(`/api/companies/${gone.id}/contacts`)).status === 404);
 
+  // Every company's, in one list.
+  await manager.post(`/api/companies/${other.id}/contacts`, { role: "Accounts Payable", name: "Al", email: "al@other.example; ap.team@other.example" });
+  await manager.post(`/api/companies/${other.id}/contacts`, { role: "Capital planning", email: "cap@other.example" });
+  const list = (await manager.get("/api/pocs")).data.companies;
+  const inList = (rows, c) => rows.find((x) => x.id === c.id);
+  check("pocs list: each company with its own, in the order added", inList(list, acme).contacts.map((c) => c.name).join() === "Jane Doe,Sam Night" && inList(list, acmeInc).contacts.map((c) => c.name).join() === "Rita River", JSON.stringify(list));
+  check("pocs list: the address is found within the text", inList(list, acme).contacts[0].emails.join() === "billing@acme.example" && inList(list, acme).contacts[1].emails.length === 0);
+  check("pocs list: and several of them", inList(list, other).contacts[0].emails.join() === "al@other.example,ap.team@other.example");
+  check("pocs list: billing and accounts payable are invoicing, other roles aren't", inList(list, acme).contacts.map((c) => c.invoicing).join() === "true,false" && inList(list, other).contacts.map((c) => c.invoicing).join() === "true,false");
+  check("pocs list: a company with none is there too", inList(list, acmeCorp)?.contacts.length === 0);
+  const crew = await mk("Building Crew", [{ siteId: harbor.id }], { buildingStaff: true });
+  const crewListed = async () => Boolean(inList((await manager.get("/api/pocs")).data.companies, crew));
+  const crewBefore = await crewListed();
+  await admin.post(`/api/companies/${crew.id}/contacts`, { name: "Kit" });
+  check("pocs list: building staff only once they have one", !crewBefore && (await crewListed()));
+  check("pocs list: not for those who only read the directory", (await desk.get("/api/pocs")).status === 403);
+  const harborList = (await harborManager.get("/api/pocs")).data.companies;
+  check("pocs list: only the companies a limited manager sees", !inList(harborList, acmeInc) && Boolean(inList(harborList, acme)));
+  check("pocs list: narrowed to one site", !inList((await manager.get(`/api/pocs?site=${harbor.id}`)).data.companies, acmeInc) && (await harborManager.get(`/api/pocs?site=${river.id}`)).status === 403);
+
   // --- merging companies ---------------------------------------------------------------------------
   const mergeBody = { intoId: acme.id, fromIds: [acmeInc.id, acmeCorp.id], company: { name: "Acme Corporation", custom: { [field.key]: "Eve" } } };
   check("merge: front desk can't (it only reads the directory)", (await desk.post("/api/companies/merge", mergeBody)).status === 403);

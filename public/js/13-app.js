@@ -1,7 +1,7 @@
 // 13-app.js: page routing (the part of the address after #), the sections and their pages,
 // the site switcher and start-up.
 //
-//   #home  #companies  #company/3  #people  #person/7  #here  #visitors  #visitor/5  #visits
+//   #home  #companies  #company/3  #people  #person/7  #pocs  #here  #visitors  #visitor/5  #visits
 //   #duplicates  #expected  #badges(/tenants|/visitors)  #temporary  #badge/4  #clearance  #clearances  #alarms  #alarm/6
 //   #guard-reports  #guard-report/2  #floors(/3)  #offices  #rates
 //   #leases  #lease/2  #mods  #mod/5  #insurance  #charges  #invoices  #invoice/9  #balances  #payments  #finance-settings
@@ -11,6 +11,7 @@ const VIEWS = {
   home: showHome,
   companies: showCompanies,
   people: showPeople,
+  pocs: showPocs,
   here: showHere,
   visitors: showVisitors,
   visits: showVisits,
@@ -54,6 +55,7 @@ const SECTIONS = [
   { id: "tenants", label: "Tenants", pages: [
     { view: "companies", href: "#companies", label: "Companies", show: canReadDirectory },
     { view: "people", href: "#people", label: "People", show: canReadDirectory },
+    { view: "pocs", href: "#pocs", label: "PoCs", title: "Every company's points of contact", show: canEditDirectory },
     { view: "badges", sub: "tenants", href: "#badges/tenants", label: "Tenant badges", show: canReadBadges },
     { view: "temporary", href: "#temporary", label: "Temporary badges", pill: "nav-temporary", title: "Temporary badges not back by the end of their day", show: canReadBadges }
   ] },
@@ -351,6 +353,7 @@ function route() {
   let view = VIEWS[name] ? name : "home";
   if (view === "settings" && !isAdmin() && !canManageFields()) view = "home";
   if ((view === "companies" || view === "people") && !canReadDirectory()) view = "home";
+  if (view === "pocs" && !canEditDirectory()) view = "home";
   if (["here", "visitors", "visits", "expected"].includes(view) && !canReadVisitors()) view = "home";
   if (view === "duplicates" && !canMergePeople()) view = "home";
   if ((view === "badges" || view === "temporary") && !canReadBadges()) view = "home";

@@ -122,6 +122,27 @@
       </div>
     </section>
 
+    <!-- Every company's points of contact (33-pocs.js) -->
+    <section id="view-pocs" class="view" data-title="PoCs" hidden>
+      <div class="title-row no-print">
+        <h2 class="page-title">Points of Contact (PoCs)</h2>
+        <span id="pocs-note" class="title-note muted" hidden></span>
+        <div class="btn-row">
+          <button type="button" id="pocs-email" class="primary" disabled>Email invoicing PoCs</button>
+        </div>
+      </div>
+      <div class="toolbar">
+        <input id="pocs-search" type="search" placeholder="Search company, role, name, email or phone" />
+      </div>
+      <div class="table-wrap">
+        <table class="table phone-cards" id="pocs-table">
+          <thead><tr><th>PoC Role</th><th>Name</th><th>Email</th><th>Phone</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <p id="pocs-without" class="muted small-text" hidden></p>
+    </section>
+
     <!-- Who is in the building now -->
     <section id="view-here" class="view" data-title="In the building" hidden>
       <div class="title-row no-print">
@@ -855,6 +876,7 @@
   <script src="/js/30-agreements.js"></script>
   <script src="/js/31-season.js"></script>
   <script src="/js/32-duplicates.js"></script>
+  <script src="/js/33-pocs.js"></script>
   <script src="/js/13-app.js"></script>
 </body>
 </html>
